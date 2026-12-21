@@ -1,0 +1,78 @@
+# 开发约定（Agent 须知）
+
+本项目是参考 `E:\code\ai\tsc`（Node.js / Express + 静态前端）改写的 **Go + Wails v3.1.0** Windows 桌面应用。
+
+## 1. 打印相关硬性约定
+
+- **开发与自动化测试期间严禁调用真实本地打印机。**
+- 不要运行会触发 `winspool.drv` 真实打印的代码或手动测试；实际出纸测试由用户在真实环境中完成。
+- 所有打印相关测试必须继续使用桩实现：
+  - `listSystemPrinters`、`getSystemDefaultPrinter`、`sendRawPrint` 在测试中被替换（见 `api_test.go` 的 `setupTestApp`）；
+  - `PrintQueue.sender` 在测试中替换为模拟发送器；
+  - 如新增打印路径，必须提供可注入/可替换的发送函数，并在测试中断言未触达真实打印机。
+- 打印接口在 `printer_windows.go`（`OpenPrinterW` / `StartDocPrinterW("RAW")` / `WritePrinter`），非 Windows 桩在 `printer_other.go`，不要在业务代码里绕过队列直接打印。
+
+## 2. 构建与测试
+
+```powershell
+# 跑全部测试（禁止触发真实打印机）
+go test ./...
+
+# 构建生产 exe（Wails production 标签 + 隐藏控制台 + strip 符号）
+go build -tags production -trimpath -buildvcs=false -ldflags "-w -s -H windowsgui" -o bin\label-editor.exe .
+
+# 或
+wails3 task build
+.\build.ps1
+```
+
+- 输出可执行文件：`bin\label-editor.exe`。
+- Wails 依赖固定为 `github.com/wailsapp/wails/v3 v3.1.0`，升级需同步验证 Windows 无边框窗口、图标资源与 AssetServer 行为。
+- exe 图标/版本信息由根目录 `label-editor_windows_amd64.syso` 自动链接；修改 `build/appicon.png`、`build/windows/icon.ico`、`build/windows/info.json`、`build/windows/wails.exe.manifest` 后执行 `wails3 task icons` 重新生成 syso。不要删除该 syso。
+
+## 3. 数据目录与数据库
+
+- 默认数据目录为 **exe 同级目录下的 `data\`**（`config.go`：`os.Executable()` 所在目录 + `data`），可用环境变量 `DATA_DIR` 覆盖。
+  - `data\label-editor.db`（SQLite，WAL 模式）
+  - `data\uploads\`（上传图片）
+  - `data\jobs\`（打印载荷 `job-<id>.tspl`）
+- `go run .` 调试时 exe 位于临时目录，建议显式设置 `DATA_DIR`。
+- 测试必须使用 `t.TempDir()` 构造独立 `Config`，不要读写真实 `data` 目录或用户的 `%APPDATA%`。
+- SQLite 连接池限制为单连接（`db.SetMaxOpenConns(1)`）：
+  - **不要在 `rows.Next()` 遍历未关闭结果集时执行新的查询**（例如在循环内调用会查 `template_versions` 的 `templateSummary`），会死锁导致接口卡住、页面一直加载。
+  - 先扫描并 `rows.Close()` 收集完数据，再执行依赖查询。
+- 不引入登录/用户/会话功能；`/api/auth`、`/api/users`、`users` / `sessions` 表已按要求移除，不要恢复。
+
+## 4. 前后端边界与资源
+
+- Wails 入口 `main.go`：`application.New` 的 `Assets.Handler = srv.Handler()`；前端通过同源 `/api/...` 调后端，不生成 Wails 绑定。
+- 前端是 `frontend/dist/` 下的纯静态页面 + Alpine.js + 原生 JS，**已构建好直接内嵌**（`assets.go` 的 `//go:embed all:frontend/dist`），没有 Vite/npm 构建步骤。修改前端后直接重新 `go build` 即可。
+- 共用共享脚本位于 `frontend/dist/shared/`（`model.js`、`geometry.js`、`placeholders.js`、`textlayout.js`、`printbits.js`、`lineStyle.js`、`templateJson.js`）。其中 `templateJson.js` 与参考项目 `E:\code\ai\tsc\shared\templateJson.js` 保持同一份格式/校验逻辑；Go 端 `template_import.go` 为最终权威校验，两端规则需同步修改。
+- 前端所有下拉框使用自定义 `cselect`（`cselect.js` / `App.createSelect`），不要新增原生 `<select>` / `<datalist>`。
+- 每个页面 `head` 必须保留：
+  - `<script defer src="/js/windowchrome.js?v=..."></script>`：无边框窗口自定义标题栏（拖拽/最小化/最大化/关闭），窗口 `Frameless: true`；
+  - `<script type="module" src="/wails/runtime.js"></script>`：Wails 运行时（拖拽和窗口按钮依赖它）。
+- 页面标题栏/正文顶部由 `app.css` 的 `--titlebar-h: 34px` 统一留出；新增页面时确保 `windowchrome.js` 与 `runtime.js` 已引入。
+
+## 5. 字体与二进制体积
+
+- 中文字体 Noto Sans SC Regular/Bold 以 gzip 形式内嵌：`assets/fonts/NotoSansSC-*.ttf.gz`，运行时在 `assets.go` 解压，后端渲染、PDF 导出与 `/fonts/*.ttf` 前端字体请求**共用同一份内存字节**。
+- 不要把字体再复制到 `frontend/dist/fonts/`（会导致 exe 里重复塞入 ~21MB）；修改字体后重新生成 `.ttf.gz` 即可。
+- 前端其他静态资源也走 `go:embed`，不要引入不需要的大文件到 `frontend/dist/`。
+
+## 6. 常见功能约定
+
+- 打印队列在 `print_queue.go`：串行处理 `queued → sent → done / failed`，启动时把 `sent` 标记失败、把 `queued` 重新入队；失败原因写入 `print_jobs.error`。
+- TSPL 混合渲染规则在 `tspl.go`，位图约定：内部 `1 = 黑点`，输出 `BITMAP` 时取反（TSPL 0 = 黑点）并自动裁剪到页面内。
+- 模板 JSON 导入导出：
+  - 前端模板库「导入 JSON / 导出 JSON」、编辑器顶栏 `{}`；文件名 `tsc-标签名称.json`，导出内嵌图片 base64；
+  - `POST /api/templates/import` 在 `template_import.go`，内嵌图片重新解码落盘、改写 `src`，失败清理新写入文件；
+  - JSON 请求体上限 40MB（`server.go`）。
+- 占位符语法、PDF 导出、TSPL 细节见 `README.md`。
+- 界面/文档相关截图存放在 `docs/screenshots/`；如界面大改请更新截图。
+
+## 7. 提交与远程
+
+- 当前默认分支 `main`，远程 `label-editor-walis3` → `https://github.com/tpxie/label-editor-walis3.git`。
+- 提交前至少运行 `go test ./... -count=1` 并重新构建 `bin\label-editor.exe`。
+- 不要提交 `bin/`、`data/`、`*.exe`、`*.db*`（见 `.gitignore`）；`.syso` 需要提交以保留图标。
