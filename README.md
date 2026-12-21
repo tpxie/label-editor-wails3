@@ -1,6 +1,6 @@
 # 标签工坊 · Go + Wails v3 桌面标签编辑与打印
 
-参考原 Node.js / Express 项目（`E:\code\ai\tsc`）改写为 **Go + Wails v3.1.0** 的 Windows 桌面应用：浏览器式的标签模板编辑体验，直接调用宿主机打印机出纸，支持导出带中文字体的矢量 PDF 与模板 JSON 导入导出。
+基于 **Go + Wails v3.1.0** 的 Windows 桌面标签编辑与打印应用：浏览器式的标签模板编辑体验，直接调用宿主机打印机出纸，支持导出带中文字体的矢量 PDF 与模板 JSON 导入导出。
 
 - **无登录**：去掉账号、会话、权限和用户管理，打开即用。
 - **宿主机直打**：通过 Windows `winspool.drv` 以 RAW 方式把 TSPL 指令发送到本机已安装的打印机，不依赖 SMB / `smbclient`。
@@ -292,4 +292,3 @@ go test ./...
 
 - 字体 Noto Sans SC 采用 SIL Open Font License 1.1，见 `assets/fonts/LICENSE.txt`。
 - 前端依赖 Alpine.js（MIT）、bwip-js（MIT），已随项目放在 `frontend/dist/vendor/`，离线可用。
-- 参考项目：`E:\code\ai\tsc`。
