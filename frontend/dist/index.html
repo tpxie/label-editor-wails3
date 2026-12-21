@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>标签模板 · 标签工坊</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+  <script defer src="/shared/model.js?v=5"></script>
+  <script defer src="/js/common.js?v=5"></script>
+  <script defer src="/js/cselect.js?v=5"></script>
+  <script defer src="/js/printdialog.js?v=5"></script>
+  <script defer src="/js/pages/templates.js?v=5"></script>
+  <script defer src="/js/windowchrome.js?v=1"></script>
+  <script type="module" src="/wails/runtime.js"></script>
+  <script defer src="/vendor/alpine.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <a class="brand" href="/">
+        <span class="brand-logo">▦</span>
+        <span>标签工坊<small>标签编辑与本机打印</small></span>
+      </a>
+      <nav class="app-nav">
+        <a href="/" class="active">模板</a>
+        <a href="/datasources.html">数据源</a>
+        <a href="/print.html">打印记录</a>
+        <a href="/settings.html">打印设置</a>
+      </nav>
+      <div class="app-header-right">
+        <span class="header-tagline">本机打印 · PDF 导出</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-wrap" x-data="templatesPage()" x-cloak>
+    <div class="page-head">
+      <div>
+        <div class="page-title">标签模板</div>
+        <div class="page-subtitle">在线编辑标签模板、绑定数据源，一键批量打印或导出 PDF</div>
+      </div>
+      <div class="page-actions">
+        <button class="btn btn-primary btn-lg" @click="openCreate()">＋ 新建模板</button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="search-box">
+        <input class="input" type="text" placeholder="搜索模板名称 / 分类" x-model="q" @input.debounce.300ms="load()">
+      </div>
+      <div class="cselect" style="width:164px" x-data="cselect({ get: () => category, set: (v) => { category = v; load(); }, options: () => [{ value: '', label: '全部分类' }].concat(categories.map(c => ({ value: c, label: c }))) })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+        <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+          <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+        </button>
+        <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+          <template x-for="opt in options()" :key="String(opt.value)">
+            <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+              <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+            </button>
+          </template>
+        </div>
+      </div>
+      <span class="muted small" x-show="!loading" x-text="'共 ' + items.length + ' 个模板'"></span>
+    </div>
+
+    <div x-show="loading" class="empty">正在加载…</div>
+
+    <template x-if="!loading && items.length === 0">
+      <div class="empty">
+        <div class="empty-icon">🏷️</div>
+        <h3>还没有标签模板</h3>
+        <p>新建一个模板，拖入文本、条码、二维码或图片，设置好尺寸就能开始打印。</p>
+        <button class="btn btn-primary" @click="openCreate()">＋ 新建第一个模板</button>
+      </div>
+    </template>
+
+    <div class="tpl-grid" x-show="!loading && items.length">
+      <template x-for="t in items" :key="t.id">
+        <div class="tpl-card">
+          <div class="tpl-thumb" @click="edit(t)" style="cursor:pointer" title="点击编辑">
+            <div class="tpl-paper" :style="paperStyle(t)">
+              <span style="max-width:88%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px" x-text="t.name"></span>
+              <small x-text="t.widthMm + ' × ' + t.heightMm + ' mm'"></small>
+            </div>
+          </div>
+          <div class="tpl-body">
+            <div class="tpl-name" x-text="t.name" :title="t.name + '（双击重命名）'" @dblclick.stop="rename(t)"></div>
+            <div class="tpl-meta">
+              <span class="badge badge-blue" x-text="t.category"></span>
+              <span x-text="t.dpi + ' dpi'"></span>
+              <span x-text="t.objectCount + ' 个对象'"></span>
+            </div>
+            <div class="tpl-meta">
+              <span x-text="'更新于 ' + fmt(t.updatedAt)"></span>
+              <span>·</span>
+              <span x-text="t.versionCount + ' 个版本'"></span>
+            </div>
+          </div>
+          <div class="tpl-actions">
+            <button class="btn btn-sm btn-primary" @click="edit(t)">编辑</button>
+            <button class="btn btn-sm btn-success" @click="print(t)">打印 / 导出</button>
+            <span class="spacer"></span>
+            <button class="btn btn-sm btn-ghost" @click="rename(t)" title="修改标签名称">重命名</button>
+            <button class="btn btn-sm btn-ghost" @click="duplicate(t)" title="复制模板">复制</button>
+            <button class="btn btn-sm btn-ghost" style="color:var(--danger)" @click="remove(t)" title="删除模板">删除</button>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <!-- 新建模板弹窗 -->
+    <div class="modal-backdrop" x-show="createOpen" @click.self="createOpen = false" x-cloak>
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <div><div class="modal-title">新建标签模板</div><div class="modal-sub">先确定标签物理尺寸与打印机分辨率</div></div>
+          <button class="modal-close" @click="createOpen = false">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-stack">
+            <div class="field">
+              <label class="field-label">模板名称</label>
+              <input class="input" type="text" x-model="form.name" placeholder="例如：产品合格证标签" @keydown.enter="create()" autofocus>
+            </div>
+            <div class="field">
+              <label class="field-label">分类（可选）</label>
+              <input class="input" type="text" x-model="form.category" placeholder="例如：产品 / 物流 / 资产">
+              <div class="cat-chips" x-show="categories.length">
+                <template x-for="c in categories" :key="c">
+                  <button type="button" class="cat-chip" @click="form.category = c" x-text="c"></button>
+                </template>
+              </div>
+              <div class="field-hint" x-show="categories.length">点击已有分类可快速填入</div>
+            </div>
+            <div class="field">
+              <label class="field-label">常用尺寸（快速填充）</label>
+              <div class="cselect" x-data="cselect({ get: () => -1, set: (v) => applyPreset(v), options: () => presets.map((p, i) => ({ value: i, label: p.name + '（间隙 ' + p.gapMm + ' mm）' })), placeholder: '选择预设尺寸…' })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+                <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                  <span class="cselect-value placeholder" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+                </button>
+                <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                  <template x-for="opt in options()" :key="String(opt.value)">
+                    <button type="button" class="cselect-option" @click="choose(opt.value)">
+                      <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+            </div>
+            <div class="grid-3">
+              <div class="field">
+                <label class="field-label">宽度</label>
+                <div class="field-row"><input class="input" type="number" min="5" max="1000" step="0.5" x-model.number="form.widthMm"><span class="unit">mm</span></div>
+              </div>
+              <div class="field">
+                <label class="field-label">高度</label>
+                <div class="field-row"><input class="input" type="number" min="5" max="1000" step="0.5" x-model.number="form.heightMm"><span class="unit">mm</span></div>
+              </div>
+              <div class="field">
+                <label class="field-label">标签间隙</label>
+                <div class="field-row"><input class="input" type="number" min="0" max="50" step="0.5" x-model.number="form.gapMm"><span class="unit">mm</span></div>
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label">打印机分辨率（DPI）</label>
+              <div class="cselect" x-data="cselect({ get: () => form.dpi, set: (v) => { form.dpi = Number(v); }, options: () => [{ value: 203, label: '203 dpi（常见 TSC 机型，每毫米 8 点）' }, { value: 300, label: '300 dpi（高精度机型）' }], menuMinWidth: 290 })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+                <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                  <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+                </button>
+                <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                  <template x-for="opt in options()" :key="String(opt.value)">
+                    <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                      <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+              <div class="field-hint">请与实际打印机一致；若填错，打印出来的尺寸和文字大小会成比例偏差。</div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn" @click="createOpen = false">取消</button>
+          <button class="btn btn-primary" @click="create()" :disabled="creating" x-text="creating ? '创建中…' : '创建并开始编辑'"></button>
+        </div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

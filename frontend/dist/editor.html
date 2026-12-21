@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>标签编辑器 · 标签工坊</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/editor.css?v=5">
+  <script defer src="/shared/model.js?v=5"></script>
+  <script defer src="/shared/geometry.js?v=5"></script>
+  <script defer src="/shared/placeholders.js?v=5"></script>
+  <script defer src="/shared/textlayout.js?v=5"></script>
+  <script defer src="/shared/printbits.js?v=5"></script>
+  <script defer src="/shared/lineStyle.js?v=5"></script>
+  <script defer src="/vendor/bwip-js.min.js"></script>
+  <script defer src="/js/common.js?v=5"></script>
+  <script defer src="/js/cselect.js?v=5"></script>
+  <script defer src="/js/printdialog.js?v=5"></script>
+  <script defer src="/js/editor/engine.js?v=6"></script>
+  <script defer src="/js/editor/app.js?v=5"></script>
+  <script defer src="/js/windowchrome.js?v=1"></script>
+  <script type="module" src="/wails/runtime.js"></script>
+  <script defer src="/vendor/alpine.min.js"></script>
+</head>
+<body class="editor-body" x-data="editorPage()" @keydown.window="onKey($event)">
+
+<div class="ed-root" :class="{ 'side-collapsed': sideCollapsed }" @click.window="closeContextMenu()">
+  <!-- ============ 顶栏 ============ -->
+  <header class="ed-topbar">
+    <div class="ed-topbar-left">
+      <a class="ed-back" href="/" title="返回模板库">←</a>
+      <div class="ed-title-wrap">
+        <input class="ed-title-input" type="text" x-model="name" x-ref="titleInput"
+               @input="checkDirty()" @keydown.enter.prevent="$event.target.blur()" @keydown.esc.prevent="resetTitleInput()"
+               placeholder="标签名称" title="点击修改标签名称（Enter 确认，Esc 还原，Ctrl+S 保存后生效）" maxlength="100">
+        <button type="button" class="ed-title-edit" @click="focusTitle()" title="修改标签名称">✎</button>
+      </div>
+      <span class="ed-save-state" :class="{ dirty: dirty && !saving, saving: saving }"
+            x-text="saving ? '保存中…' : (dirty ? '未保存' : '已保存')"></span>
+      <span class="ed-sep"></span>
+      <button class="btn btn-ghost btn-icon" @click="undo()" :disabled="!canUndo" title="撤销 (Ctrl+Z)">↶</button>
+      <button class="btn btn-ghost btn-icon" @click="redo()" :disabled="!canRedo" title="重做 (Ctrl+Y)">↷</button>
+      <span class="ed-sep"></span>
+      <button class="btn" :class="{ active: snapOn }" @click="toggleSnap()" title="拖拽/缩放时吸附到打印点（1 dot = 25.4 / DPI mm），拖动时显示对象/页面对齐参考线；按住 Alt 可临时关闭吸附">点吸附</button>
+      <button class="btn" :class="{ active: gridOn }" @click="toggleGrid()" title="显示/隐藏网格与中心参考线">网格</button>
+      <span class="ed-sep"></span>
+      <div class="zoom-wrap" @click.outside="zoomMenuOpen = false">
+        <button class="btn btn-icon" @click="zoomOut()" title="缩小（- 或 Ctrl+-）">−</button>
+        <button class="btn zoom-btn" @click="zoomMenuOpen = !zoomMenuOpen" title="缩放比例（点击选择预设，F 适应窗口，0 回到 100%）">
+          <span x-text="zoomPct + '%'"></span><span class="zoom-caret">▾</span>
+        </button>
+        <button class="btn btn-icon" @click="zoomIn()" title="放大（+ 或 Ctrl++）">＋</button>
+        <div class="zoom-menu" x-show="zoomMenuOpen" x-cloak>
+          <template x-for="z in [50, 75, 100, 125, 150, 200, 300, 400]" :key="z">
+            <button type="button" :class="{ active: zoomPct === z }" @click="zoomTo(z)" x-text="z + '%'"></button>
+          </template>
+          <button type="button" class="fit" @click="zoomFit()">适应窗口（F）</button>
+        </div>
+      </div>
+      <button class="btn btn-icon" :class="{ active: !sideCollapsed }" @click="toggleSidePanel()" title="显示/隐藏右侧属性面板">▥</button>
+    </div>
+    <div class="ed-topbar-right">
+      <div class="ed-data-bar">
+        <span class="ed-data-label">预览数据</span>
+        <div class="cselect ed-ds-cselect" x-data="cselect({ get: () => previewDsId, set: (v) => { previewDsId = v; onPreviewDsChange(); }, options: () => [{ value: '', label: '无（显示占位符）' }].concat(datasources.map(d => ({ value: String(d.id), label: d.name + '（' + d.rowCount + ' 条）' }))), placeholder: '无（显示占位符）', menuMinWidth: 230 })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+          <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+            <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+          </button>
+          <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+            <template x-for="opt in options()" :key="String(opt.value)">
+              <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+              </button>
+            </template>
+          </div>
+        </div>
+        <template x-if="previewRows.length > 0">
+          <span class="ed-pager">
+            <button class="btn btn-sm" @click="stepPreview(-1)" :disabled="previewIdx <= 0" title="上一条记录">‹</button>
+            <span x-text="(previewIdx + 1) + '/' + previewRows.length"></span>
+            <button class="btn btn-sm" @click="stepPreview(1)" :disabled="previewIdx >= previewRows.length - 1" title="下一条记录">›</button>
+          </span>
+        </template>
+      </div>
+      <button class="btn" @click="openVersions()" :disabled="loading || !!error" title="查看历史版本并回滚">版本</button>
+      <button class="btn" @click="exportPdf()" :disabled="exporting || loading || !!error" x-text="exporting ? '导出中…' : '导出 PDF'"></button>
+      <button class="btn btn-primary" @click="save()" :disabled="saving || loading || !!error" x-text="saving ? '保存中…' : '保存'"></button>
+      <button class="btn btn-success" @click="openPrint()" :disabled="loading || !!error">打印</button>
+    </div>
+  </header>
+
+  <!-- ============ 主体 ============ -->
+  <div class="ed-main">
+    <!-- 左侧工具栏 -->
+    <aside class="ed-tools">
+      <button class="tool-btn" @click="addObject('text')" title="添加文本对象">
+        <span class="tool-icon">T</span><span>文本</span>
+      </button>
+      <button class="tool-btn" @click="addObject('barcode')" title="添加一维条码（Code128 / EAN13 等）">
+        <span class="tool-icon">‖</span><span>条码</span>
+      </button>
+      <button class="tool-btn" @click="addObject('qr')" title="添加二维码">
+        <span class="tool-icon">▣</span><span>二维码</span>
+      </button>
+      <div class="tool-divider"></div>
+      <button class="tool-btn" @click="addObject('line')" title="添加直线">
+        <span class="tool-icon">╱</span><span>直线</span>
+      </button>
+      <button class="tool-btn" @click="addObject('rect')" title="添加矩形（边框 / 实心）">
+        <span class="tool-icon">▭</span><span>矩形</span>
+      </button>
+      <div class="tool-divider"></div>
+      <button class="tool-btn" @click="triggerAddImage()" title="上传图片并添加到画布" :disabled="uploading">
+        <span class="tool-icon">▨</span><span>图片</span>
+      </button>
+      <input type="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp" x-ref="addImageInput" @change="onAddImageFile($event)" style="display:none">
+      <input type="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp" x-ref="replaceImageInput" @change="onReplaceImageFile($event)" style="display:none">
+    </aside>
+
+    <!-- 画布区域 -->
+    <main class="ed-stage" x-ref="stage"
+          @pointerdown.capture="onStagePointerDown($event)"
+          @contextmenu.prevent="openContextMenu($event)"
+          @dblclick="onStageDoubleClick($event)"
+          @wheel="closeContextMenu(); zoomMenuOpen = false">
+      <canvas id="editor-canvas" x-ref="canvas" tabindex="0"></canvas>
+      <div class="stage-tip" x-show="!inlineEdit.open">双击文本框直接编辑 · 双击条码/二维码改内容 · 右键更多操作 · 拖拽显示对齐参考线（Alt 关闭吸附）</div>
+
+      <!-- 画布内联文本编辑器（双击文本对象出现） -->
+      <div class="inline-edit-wrap" x-show="inlineEdit.open" x-cloak :style="inlineEdit.style">
+        <textarea class="inline-editor" x-ref="inlineInput" data-inline-editor
+                  :value="inlineEdit.value"
+                  @input="inlineEdit.value = $event.target.value"
+                  @blur="onInlineBlur()"
+                  @keydown="onInlineKeydown($event)"
+                  spellcheck="false" autocomplete="off"></textarea>
+      </div>
+      <div class="inline-edit-hint" x-show="inlineEdit.open" x-cloak>
+        直接编辑文本 · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> 完成 · <kbd>Esc</kbd> 取消 · 点击空白处也会完成
+      </div>
+
+      <div class="ed-loading" x-show="loading" x-cloak>正在加载模板与字体…</div>
+      <div class="ed-error" x-show="!!error" x-cloak>
+        <div x-text="error"></div>
+        <a class="btn btn-primary" href="/">返回模板库</a>
+      </div>
+
+      <!-- 右键菜单 -->
+      <div class="ctx-menu" x-ref="ctxMenu" x-show="ctxMenu.open" x-cloak
+           :style="'left:' + ctxMenu.x + 'px;top:' + ctxMenu.y + 'px'" @click.stop>
+        <template x-if="ctxMenu.objId">
+          <div>
+            <button type="button" class="ctx-item" x-show="ctxEditLabel()" @click="ctxAction('edit')">
+              <span x-text="ctxEditLabel()"></span><span class="ctx-key">双击</span>
+            </button>
+            <div class="ctx-sep" x-show="ctxEditLabel()"></div>
+            <button type="button" class="ctx-item" @click="ctxAction('duplicate')">复制一份<span class="ctx-key">Ctrl+D</span></button>
+            <button type="button" class="ctx-item" @click="ctxAction('copy')">复制<span class="ctx-key">Ctrl+C</span></button>
+            <button type="button" class="ctx-item" @click="ctxAction('cut')">剪切<span class="ctx-key">Ctrl+X</span></button>
+            <button type="button" class="ctx-item" @click="ctxAction('paste')">粘贴<span class="ctx-key">Ctrl+V</span></button>
+            <div class="ctx-sep"></div>
+            <button type="button" class="ctx-item" @click="ctxAction('front')">置顶<span class="ctx-key">Ctrl+]</span></button>
+            <button type="button" class="ctx-item" @click="ctxAction('up')">上移一层</button>
+            <button type="button" class="ctx-item" @click="ctxAction('down')">下移一层</button>
+            <button type="button" class="ctx-item" @click="ctxAction('back')">置底<span class="ctx-key">Ctrl+[</span></button>
+            <div class="ctx-sep"></div>
+            <button type="button" class="ctx-item" @click="ctxAction('centerH')">相对页面水平居中</button>
+            <button type="button" class="ctx-item" @click="ctxAction('centerV')">相对页面垂直居中</button>
+            <div class="ctx-sep"></div>
+            <button type="button" class="ctx-item danger" @click="ctxAction('delete')">删除<span class="ctx-key">Delete</span></button>
+          </div>
+        </template>
+        <template x-if="!ctxMenu.objId">
+          <div>
+            <button type="button" class="ctx-item" @click="ctxAction('selectAll')">全选<span class="ctx-key">Ctrl+A</span></button>
+            <button type="button" class="ctx-item" @click="ctxAction('paste')">粘贴<span class="ctx-key">Ctrl+V</span></button>
+            <div class="ctx-sep"></div>
+            <button type="button" class="ctx-item" @click="ctxAction('fit')">适应窗口<span class="ctx-key">F</span></button>
+            <button type="button" class="ctx-item" @click="ctxAction('zoom100')">缩放 100%<span class="ctx-key">0</span></button>
+            <button type="button" class="ctx-item" @click="ctxAction('zoom200')">缩放 200%</button>
+          </div>
+        </template>
+      </div>
+    </main>
+
+    <!-- 右侧面板 -->
+    <aside class="ed-side">
+      <div class="side-tabs">
+        <button :class="{ active: tab === 'props' }" @click="tab = 'props'">属性</button>
+        <button :class="{ active: tab === 'layers' }" @click="tab = 'layers'">
+          图层<span x-show="objectsCount > 0" x-text="' (' + objectsCount + ')'"></span>
+        </button>
+        <button :class="{ active: tab === 'page' }" @click="tab = 'page'">页面</button>
+      </div>
+
+      <div class="side-body">
+        <!-- ==================== 属性 ==================== -->
+        <div x-show="tab === 'props'">
+          <!-- 单选对象 -->
+          <template x-if="obj">
+            <div>
+              <div class="prop-section">
+                <div class="prop-title">
+                  <span x-text="typeLabel(obj.type) + '对象'"></span>
+                  <span style="font-weight:400" x-text="'#' + obj.id.slice(-4)"></span>
+                </div>
+                <div class="prop-grid-2">
+                  <div class="prop-field">
+                    <label>X（mm）</label>
+                    <input class="input" type="number" step="0.1" :value="fmtNum(obj.x)" @change="setNumFromEvent('x', $event)">
+                  </div>
+                  <div class="prop-field">
+                    <label>Y（mm）</label>
+                    <input class="input" type="number" step="0.1" :value="fmtNum(obj.y)" @change="setNumFromEvent('y', $event)">
+                  </div>
+                  <div class="prop-field">
+                    <label>宽度 W（mm）</label>
+                    <input class="input" type="number" step="0.1" :min="obj.type === 'line' ? 0 : 0.1" max="2000" :value="fmtNum(obj.w)" @change="setNumFromEvent('w', $event, { min: obj.type === 'line' ? 0 : 0.1, max: 2000 })">
+                  </div>
+                  <div class="prop-field">
+                    <label>高度 H（mm）</label>
+                    <input class="input" type="number" step="0.1" :min="obj.type === 'line' ? 0 : 0.1" max="2000" :value="fmtNum(obj.h)" @change="setNumFromEvent('h', $event, { min: obj.type === 'line' ? 0 : 0.1, max: 2000 })">
+                  </div>
+                </div>
+                <div class="prop-field prop-row">
+                  <label>旋转（顺时针）</label>
+                  <div class="seg">
+                    <template x-for="r in [0, 90, 180, 270]" :key="r">
+                      <button type="button" :class="{ active: Number(obj.rotation) === r }" @click="setRotation(r)" x-text="r + '°'"></button>
+                    </template>
+                  </div>
+                </div>
+                <div class="prop-grid-2 prop-row">
+                  <button class="btn btn-xs" @click="centerPage('h')" title="相对页面水平居中">水平居中</button>
+                  <button class="btn btn-xs" @click="centerPage('v')" title="相对页面垂直居中">垂直居中</button>
+                </div>
+              </div>
+
+              <!-- 文本属性 -->
+              <template x-if="obj.type === 'text'">
+                <div>
+                  <div class="prop-section">
+                    <div class="prop-title">文本内容</div>
+                    <textarea class="textarea" rows="3" x-ref="contentInput" :value="obj.content" @input="setProp('content', $event.target.value)" placeholder="输入文本，支持 {{字段名}} 占位符"></textarea>
+                    <div class="token-chips">
+                      <template x-for="col in previewCols" :key="col">
+                        <button type="button" class="token-chip" @click="insertToken('{{' + col + '}}')" x-text="'{{' + col + '}}'" :title="'插入数据字段：' + col"></button>
+                      </template>
+                      <button type="button" class="token-chip builtin" @click="insertToken('{{@seq}}')" title="序列号：每张标签自增 1（起始值可在打印时修改）">{{@seq}}</button>
+                      <button type="button" class="token-chip builtin" @click="insertToken('{{@date:yyyy-MM-dd}}')" title="日期">{{@date}}</button>
+                      <button type="button" class="token-chip builtin" @click="insertToken('{{@time:HH:mm:ss}}')" title="时间">{{@time}}</button>
+                    </div>
+                    <div class="prop-hint" x-show="!previewCols.length">顶部选择「预览数据」数据源后，可点击字段快速插入 <span class="mono">{{字段名}}</span>；也支持 <span class="mono">{{@seq:100:2}}</span>、<span class="mono">{{@date:yyyy年MM月dd日}}</span> 等变量。</div>
+                    <div class="prop-hint" x-show="previewCols.length">点击字段插入占位符；支持 <span class="mono">{{@seq}}</span>、<span class="mono">{{@seq:100:2}}</span>、<span class="mono">{{@date:yyyy-MM-dd}}</span>、<span class="mono">{{@time:HH:mm}}</span>、<span class="mono">{{@datetime}}</span>。</div>
+                    <div class="prop-hint">💡 在画布上双击文本对象可直接在画布上编辑文字；把鼠标放在下方「字号」输入框上滚动滚轮可微调字号（Shift 加速，Alt 精细）。</div>
+                  </div>
+                  <div class="prop-section">
+                    <div class="prop-title">字体与排版</div>
+                    <div class="prop-grid-2">
+                      <div class="prop-field">
+                        <label>字号（mm）· 滚轮微调</label>
+                        <input class="input" type="number" min="0.5" max="300" step="0.1" x-ref="fontSizeInput"
+                               :value="fmtNum(obj.fontSize)"
+                               @change="setNumFromEvent('fontSize', $event, { min: 0.5, max: 300 })"
+                               @wheel.prevent="onFontSizeWheel($event)"
+                               title="滚动鼠标滚轮微调字号：上滚增大、下滚减小；Shift 0.5mm/格，Alt 0.05mm/格">
+                      </div>
+                      <div class="prop-field">
+                        <label>字体样式</label>
+                        <div class="cselect" x-data="cselect({ get: () => obj.fontWeight, set: (v) => setProp('fontWeight', v), options: [{ value: 'normal', label: '常规' }, { value: 'bold', label: '粗体' }] })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+                          <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                            <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+                          </button>
+                          <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                            <template x-for="opt in options()" :key="String(opt.value)">
+                              <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                                <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                              </button>
+                            </template>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="prop-field prop-row">
+                      <label>水平对齐</label>
+                      <div class="seg">
+                        <button type="button" :class="{ active: obj.align === 'left' }" @click="setProp('align', 'left')">左对齐</button>
+                        <button type="button" :class="{ active: obj.align === 'center' }" @click="setProp('align', 'center')">居中</button>
+                        <button type="button" :class="{ active: obj.align === 'right' }" @click="setProp('align', 'right')">右对齐</button>
+                      </div>
+                    </div>
+                    <div class="prop-grid-2 prop-row">
+                      <div class="prop-field">
+                        <label>垂直对齐</label>
+                        <div class="cselect" x-data="cselect({ get: () => obj.valign || 'top', set: (v) => setProp('valign', v), options: [{ value: 'top', label: '顶部' }, { value: 'middle', label: '居中' }, { value: 'bottom', label: '底部' }] })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+                          <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                            <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+                          </button>
+                          <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                            <template x-for="opt in options()" :key="String(opt.value)">
+                              <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                                <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                              </button>
+                            </template>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="prop-field">
+                        <label>行高倍数</label>
+                        <input class="input" type="number" min="0.5" max="5" step="0.05" :value="fmtNum(obj.lineHeight)" @change="setNumFromEvent('lineHeight', $event, { min: 0.5, max: 5 })">
+                      </div>
+                    </div>
+                    <label class="checkbox-row prop-row">
+                      <input type="checkbox" :checked="obj.wrap !== false" @change="setProp('wrap', $event.target.checked)">
+                      <span>自动换行（按文本框宽度折行）</span>
+                    </label>
+                    <div class="prop-hint">字体统一使用内置思源黑体（Noto Sans CJK SC）；修改 DPI/放大画布不影响已设定的 mm 尺寸。</div>
+                  </div>
+                </div>
+              </template>
+
+              <!-- 一维条码属性 -->
+              <template x-if="obj.type === 'barcode'">
+                <div class="prop-section">
+                  <div class="prop-title">条码设置</div>
+                  <div class="prop-field">
+                    <label>码制</label>
+                    <div class="cselect" x-data="cselect({ get: () => obj.symbology, set: (v) => setProp('symbology', v), options: () => symbologies.map(s => ({ value: s.value, label: s.label })), menuMinWidth: 220 })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+                      <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                        <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+                      </button>
+                      <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                        <template x-for="opt in options()" :key="String(opt.value)">
+                          <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                            <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                          </button>
+                        </template>
+                      </div>
+                    </div>
+                    <div class="prop-hint" x-text="'内容要求：' + symbologyHint()"></div>
+                  </div>
+                  <div class="prop-field prop-row">
+                    <label>条码内容</label>
+                    <input class="input" type="text" x-ref="contentInput" :value="obj.content" @input="setProp('content', $event.target.value)" placeholder="例如：{{条码}} 或 690123456789">
+                  </div>
+                  <div class="token-chips">
+                    <template x-for="col in previewCols" :key="col">
+                      <button type="button" class="token-chip" @click="insertToken('{{' + col + '}}')" x-text="'{{' + col + '}}'"></button>
+                    </template>
+                    <button type="button" class="token-chip builtin" @click="insertToken('{{@seq}}')">{{@seq}}</button>
+                  </div>
+                  <label class="checkbox-row prop-row">
+                    <input type="checkbox" :checked="!!obj.humanReadable" @change="setProp('humanReadable', $event.target.checked)">
+                    <span>显示可读文本（人眼可读字符）</span>
+                  </label>
+                  <div class="prop-hint">未旋转且内容为纯 ASCII 时使用打印机原生 BARCODE 指令（最锐利）；旋转、含中文或超宽时自动回退为 1bit 位图。</div>
+                </div>
+              </template>
+
+              <!-- 二维码属性 -->
+              <template x-if="obj.type === 'qr'">
+                <div class="prop-section">
+                  <div class="prop-title">二维码设置</div>
+                  <div class="prop-field">
+                    <label>内容（支持网址、文本、占位符）</label>
+                    <textarea class="textarea" rows="3" x-ref="contentInput" :value="obj.content" @input="setProp('content', $event.target.value)" placeholder="例如：https://example.com 或 {{条码}}"></textarea>
+                  </div>
+                  <div class="token-chips">
+                    <template x-for="col in previewCols" :key="col">
+                      <button type="button" class="token-chip" @click="insertToken('{{' + col + '}}')" x-text="'{{' + col + '}}'"></button>
+                    </template>
+                    <button type="button" class="token-chip builtin" @click="insertToken('{{@seq}}')">{{@seq}}</button>
+                  </div>
+                  <div class="prop-field prop-row">
+                    <label>纠错等级</label>
+                    <div class="cselect" x-data="cselect({ get: () => obj.ecc || 'M', set: (v) => setProp('ecc', v), options: () => eccLevels.map(e => ({ value: e.value, label: e.label })), menuMinWidth: 210 })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+                      <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                        <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+                      </button>
+                      <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                        <template x-for="opt in options()" :key="String(opt.value)">
+                          <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                            <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                          </button>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="prop-hint">二维码始终保持正方形并居中显示在对象框内；未旋转、纯 ASCII 内容时使用原生 QRCODE 指令，否则自动回退为位图。</div>
+                </div>
+              </template>
+
+              <!-- 矩形属性 -->
+              <template x-if="obj.type === 'rect'">
+                <div class="prop-section">
+                  <div class="prop-title">矩形设置</div>
+                  <label class="checkbox-row">
+                    <input type="checkbox" :checked="!!obj.fill" @change="setProp('fill', $event.target.checked)">
+                    <span>实心填充（打印为黑色色块）</span>
+                  </label>
+                  <div class="prop-field prop-row" x-show="!obj.fill">
+                    <label>边框线宽（mm）</label>
+                    <input class="input" type="number" min="0.05" max="20" step="0.05" :value="fmtNum(obj.strokeWidth)" @change="setNumFromEvent('strokeWidth', $event, { min: 0.05, max: 20 })">
+                  </div>
+                  <div class="prop-hint">实心矩形打印为 BAR 指令，边框矩形打印为 BOX 指令。</div>
+                </div>
+              </template>
+
+              <!-- 直线属性 -->
+              <template x-if="obj.type === 'line'">
+                <div class="prop-section">
+                  <div class="prop-title">直线设置</div>
+                  <div class="prop-field">
+                    <label>线宽（mm）</label>
+                    <input class="input" type="number" min="0.05" max="20" step="0.05" :value="fmtNum(obj.strokeWidth)" @change="setNumFromEvent('strokeWidth', $event, { min: 0.05, max: 20 })">
+                  </div>
+                  <div class="prop-field prop-row">
+                    <label>线型</label>
+                    <div class="cselect" x-data="cselect({ get: () => obj.lineStyle || 'solid', set: (v) => setProp('lineStyle', v), options: () => lineStyles.map(s => ({ value: s.value, label: s.label })) })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+                      <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                        <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+                      </button>
+                      <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                        <template x-for="opt in options()" :key="String(opt.value)">
+                          <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                            <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                          </button>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="prop-grid-2 prop-row" x-show="(obj.lineStyle || 'solid') !== 'solid'">
+                    <div class="prop-field" x-show="obj.lineStyle === 'dashed' || obj.lineStyle === 'dashdot'">
+                      <label>线段长度（mm）</label>
+                      <input class="input" type="number" min="0.1" max="100" step="0.1" :value="fmtNum(obj.dashLength == null ? 1.5 : obj.dashLength)" @change="setNumFromEvent('dashLength', $event, { min: 0.1, max: 100 })">
+                    </div>
+                    <div class="prop-field">
+                      <label x-text="obj.lineStyle === 'dotted' ? '点间距（mm）' : '间隔（mm）'"></label>
+                      <input class="input" type="number" min="0.1" max="100" step="0.1" :value="fmtNum(obj.gapLength == null ? 1.0 : obj.gapLength)" @change="setNumFromEvent('gapLength', $event, { min: 0.1, max: 100 })">
+                    </div>
+                  </div>
+                  <div class="prop-hint">直线从对象框的左上角连到右下角；支持实线、虚线、点线、点划线。实线水平/垂直线打印为原生 BAR 指令；虚线类与斜线使用位图精确渲染，PDF 导出为矢量虚线。</div>
+                </div>
+              </template>
+
+              <!-- 图片属性 -->
+              <template x-if="obj.type === 'image'">
+                <div class="prop-section">
+                  <div class="prop-title">图片设置</div>
+                  <div class="img-preview">
+                    <img x-show="obj.src" :src="obj.src" alt="图片预览">
+                    <span class="muted small" x-show="!obj.src">尚未选择图片</span>
+                  </div>
+                  <button class="btn btn-sm" style="width:100%" @click="triggerReplaceImage()" :disabled="uploading" x-text="uploading ? '上传中…' : '更换图片…'"></button>
+                  <div class="prop-field prop-row">
+                    <label>适配方式</label>
+                    <div class="cselect" x-data="cselect({ get: () => obj.fit || 'contain', set: (v) => setProp('fit', v), options: [{ value: 'contain', label: '完整显示（contain）' }, { value: 'cover', label: '裁剪填满（cover）' }, { value: 'fill', label: '拉伸填满（fill）' }], menuMinWidth: 190 })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+                      <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                        <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+                      </button>
+                      <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                        <template x-for="opt in options()" :key="String(opt.value)">
+                          <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                            <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                          </button>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="prop-field prop-row">
+                    <label>黑白阈值：<span x-text="obj.threshold"></span> / 255</label>
+                    <div class="range-row">
+                      <input type="range" min="0" max="255" step="1" :value="obj.threshold" @input="setRangeProp('threshold', $event, { int: true })">
+                    </div>
+                  </div>
+                  <label class="checkbox-row prop-row">
+                    <input type="checkbox" :checked="obj.dither !== false" @change="setProp('dither', $event.target.checked)">
+                    <span>误差扩散抖动（照片/灰度图推荐）</span>
+                  </label>
+                  <label class="checkbox-row prop-row">
+                    <input type="checkbox" :checked="!!obj.invert" @change="setProp('invert', $event.target.checked)">
+                    <span>反色处理</span>
+                  </label>
+                  <div class="prop-hint">热敏打印只有黑白两色：服务端与编辑器预览使用同一套灰度/抖动算法（Floyd–Steinberg）。PDF 导出保留原图。</div>
+                </div>
+              </template>
+
+              <div class="prop-section prop-actions-row">
+                <button class="btn" @click="duplicateSelected()">复制一份</button>
+                <button class="btn btn-danger" @click="deleteSelected()">删除对象</button>
+              </div>
+            </div>
+          </template>
+
+          <!-- 多选 -->
+          <template x-if="multi">
+            <div>
+              <div class="prop-section">
+                <div class="prop-title">已选中 <span x-text="selCount"></span> 个对象</div>
+                <div class="prop-hint" style="margin-top:0">拖拽可整体移动；按住 Shift 点击可增减选择；按方向键微调位置。</div>
+              </div>
+              <div class="prop-section">
+                <div class="prop-title">对齐（以选中范围为基准）</div>
+                <div class="icon-btn-grid">
+                  <button @click="align('left')">左对齐</button>
+                  <button @click="align('hcenter')">水平居中</button>
+                  <button @click="align('right')">右对齐</button>
+                  <button @click="align('top')">顶对齐</button>
+                  <button @click="align('vcenter')">垂直居中</button>
+                  <button @click="align('bottom')">底对齐</button>
+                </div>
+              </div>
+              <div class="prop-section">
+                <div class="prop-title">分布（至少 3 个对象）</div>
+                <div class="icon-btn-grid" style="grid-template-columns:1fr 1fr">
+                  <button @click="distribute('h')" :disabled="selCount < 3">水平等距</button>
+                  <button @click="distribute('v')" :disabled="selCount < 3">垂直等距</button>
+                </div>
+              </div>
+              <div class="prop-section">
+                <div class="prop-title">图层与操作</div>
+                <div class="icon-btn-grid">
+                  <button @click="zOrder('front')">置顶</button>
+                  <button @click="zOrder('up')">上移一层</button>
+                  <button @click="zOrder('down')">下移一层</button>
+                  <button @click="zOrder('back')">置底</button>
+                  <button @click="rotateSelected(-90)">左转 90°</button>
+                  <button @click="rotateSelected(90)">右转 90°</button>
+                </div>
+                <div class="prop-grid-2 prop-row">
+                  <button class="btn" @click="duplicateSelected()">复制一份</button>
+                  <button class="btn btn-danger" @click="deleteSelected()">删除对象</button>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 未选中 -->
+          <template x-if="!obj && !multi">
+            <div>
+              <div class="empty-panel">
+                <b>未选中对象</b>
+                点击画布中的对象选中它，或在空白处拖拽框选多个对象。
+                <ul class="shortcut-list">
+                  <li><span>撤销 / 重做</span><span><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd></span></li>
+                  <li><span>复制 / 粘贴 / 复制一份</span><span><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd> / <kbd>D</kbd></span></li>
+                  <li><span>删除选中</span><span><kbd>Delete</kbd></span></li>
+                  <li><span>微调位置（10 倍）</span><span><kbd>方向键</kbd> / <kbd>Shift</kbd>+<kbd>方向键</kbd></span></li>
+                  <li><span>放大 / 缩小 / 100%</span><span><kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd></span></li>
+                  <li><span>适应窗口</span><span><kbd>F</kbd></span></li>
+                  <li><span>保存模板</span><span><kbd>Ctrl</kbd> + <kbd>S</kbd></span></li>
+                  <li><span>取消选择 / 关闭菜单</span><span><kbd>Esc</kbd></span></li>
+                </ul>
+                <div class="prop-hint" style="margin-top:10px">双击文本对象可直接在画布上编辑文字（Ctrl+Enter 完成，Esc 取消）；双击条码 / 二维码编辑内容；右键画布可打开快捷菜单（复制、层级、居中、删除等）。</div>
+              </div>
+              <div class="empty-panel" style="margin-top:12px">
+                <b>🎯 点吸附与对齐参考线</b>
+                开启后拖拽与缩放会自动对齐到打印点；拖动对象时若接近其他对象或页面的边 / 中线，会出现粉色参考线并自动吸附，按住 <kbd>Alt</kbd> 可临时关闭吸附精确定位。203 dpi 下 1 dot ≈ 0.125 mm，可保证条码与文本落在整点上，扫码更稳定。
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <!-- ==================== 图层 ==================== -->
+        <div x-show="tab === 'layers'">
+          <div class="prop-hint" style="margin:0 0 10px">列表顶部为最上层（后绘制）。点击选中，Shift 点击可多选。</div>
+          <div class="layer-list">
+            <template x-for="layer in layers" :key="layer.id">
+              <div class="layer-row" :class="{ selected: layer.selected }" @click="selectLayer(layer.id, $event)">
+                <span class="layer-icon" x-text="layer.icon"></span>
+                <span class="layer-name" x-text="layer.label" :title="layer.label"></span>
+                <span class="layer-actions">
+                  <button type="button" title="上移一层" @click.stop="moveLayer(layer.id, 'up')">↑</button>
+                  <button type="button" title="下移一层" @click.stop="moveLayer(layer.id, 'down')">↓</button>
+                </span>
+              </div>
+            </template>
+          </div>
+          <div class="empty-panel" x-show="!layers.length">还没有任何对象。<br>从左侧工具栏添加文本、条码、二维码、直线、矩形或图片。</div>
+          <div class="prop-section" style="margin-top:14px" x-show="selCount > 0">
+            <div class="prop-title">选中对象图层顺序</div>
+            <div class="icon-btn-grid">
+              <button @click="zOrder('front')">置顶</button>
+              <button @click="zOrder('up')">上移一层</button>
+              <button @click="zOrder('down')">下移一层</button>
+              <button @click="zOrder('back')">置底</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== 页面 ==================== -->
+        <div x-show="tab === 'page'">
+          <div class="prop-section">
+            <div class="prop-title">页面尺寸（mm）</div>
+            <div class="prop-grid-2">
+              <div class="prop-field">
+                <label>宽度</label>
+                <input class="input" type="number" min="5" max="1000" step="0.5" :value="fmtNum(page.widthMm)" @change="setPageFromEvent('widthMm', $event)">
+              </div>
+              <div class="prop-field">
+                <label>高度</label>
+                <input class="input" type="number" min="5" max="1000" step="0.5" :value="fmtNum(page.heightMm)" @change="setPageFromEvent('heightMm', $event)">
+              </div>
+              <div class="prop-field">
+                <label>标签间隙 GAP</label>
+                <input class="input" type="number" min="0" max="100" step="0.5" :value="fmtNum(page.gapMm)" @change="setPageFromEvent('gapMm', $event)">
+              </div>
+              <div class="prop-field">
+                <label>当前点数</label>
+                <input class="input" type="text" :value="pageDotsText()" disabled>
+              </div>
+            </div>
+            <div class="prop-hint">间隙指两张标签之间的缝隙，对应 TSPL 的 <span class="mono">GAP gap,0</span>；连续纸请填 0。</div>
+          </div>
+          <div class="prop-section">
+            <div class="prop-title">常用尺寸预设</div>
+            <div class="cselect" x-data="cselect({ get: () => -1, set: (v) => applyPagePresetValue(v), options: () => pagePresets.map((p, i) => ({ value: i, label: p.name + '（间隙 ' + p.gapMm + ' mm）' })), placeholder: '选择预设尺寸…' })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+              <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                <span class="cselect-value placeholder" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+              </button>
+              <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                <template x-for="opt in options()" :key="String(opt.value)">
+                  <button type="button" class="cselect-option" @click="choose(opt.value)">
+                    <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                  </button>
+                </template>
+              </div>
+            </div>
+          </div>
+          <div class="prop-section">
+            <div class="prop-title">打印分辨率</div>
+            <div class="cselect" x-data="cselect({ get: () => String(page.dpi), set: (v) => setPageDpiValue(Number(v)), options: () => { const opts = [{ value: '203', label: '203 dpi（每毫米约 8 点）' }, { value: '300', label: '300 dpi（每毫米约 11.8 点）' }]; const cur = String(page.dpi); if (!opts.some(o => o.value === cur)) opts.push({ value: cur, label: cur + ' dpi（自定义）' }); return opts; }, menuMinWidth: 230 })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+              <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+              </button>
+              <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                <template x-for="opt in options()" :key="String(opt.value)">
+                  <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                    <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                  </button>
+                </template>
+              </div>
+            </div>
+            <div class="prop-hint">必须与实际打印机硬件 DPI 一致（常见 TSC 机型为 203 dpi）。修改 DPI 不改变对象物理尺寸，只改变点阵换算与文字位图精度。</div>
+          </div>
+          <div class="prop-section">
+            <div class="prop-title">标签信息</div>
+            <div class="prop-field">
+              <label>标签名称（模板名称）</label>
+              <input class="input" type="text" x-model="name" @input="checkDirty()" placeholder="输入标签名称，点击顶部「保存」或按 Ctrl+S 生效" maxlength="100">
+              <div class="prop-hint">也可直接点击顶部左上角的标题修改；名称会显示在模板库、打印记录和导出文件名中。</div>
+            </div>
+            <div class="prop-field prop-row">
+              <label>分类</label>
+              <input class="input" type="text" x-model="category" @input="checkDirty()" maxlength="50" placeholder="例如：产品 / 物流">
+            </div>
+            <div class="prop-hint" x-show="updatedAt" x-text="'上次保存：' + fmtDateTime(updatedAt)"></div>
+          </div>
+          <div class="hint-box small">
+            <b>坐标与吸附</b><br>
+            1 dot = 25.4 / DPI mm。开启「点吸附」后拖拽/缩放按整点对齐；拖动时靠近其他对象或页面的边 / 中线会出现粉色对齐参考线并自动吸附，按住 <kbd>Alt</kbd> 可临时关闭吸附。方向键按 1 dot 微调（关闭吸附时为 0.5 mm），Shift+方向键为 10 倍步长。<br>
+            空格 + 拖拽 / 鼠标中键平移画布；<kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> 缩放，<kbd>F</kbd> 适应窗口，Ctrl + 滚轮缩放。双击对象可直接编辑文字 / 条码内容，右键画布打开快捷菜单。
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ============ 状态栏 ============ -->
+  <footer class="ed-statusbar">
+    <span class="sb-item"><span class="sb-dot" :style="dirty ? 'background:#d97706' : 'background:#16a34a'"></span><span x-text="statusText"></span></span>
+    <span class="sb-item sb-obj" x-show="obj" x-text="obj ? ('对象 ' + fmtNum(obj.x) + ', ' + fmtNum(obj.y) + ' mm · ' + fmtNum(obj.w) + ' × ' + fmtNum(obj.h) + ' mm') : ''"></span>
+    <span class="sb-item">对象 <b x-text="objectsCount"></b></span>
+    <span class="sb-item" x-show="selCount > 0" x-text="'已选 ' + selCount + ' 个'"></span>
+    <span class="grow"></span>
+    <span class="sb-item" x-text="'光标 ' + cursorText"></span>
+    <span class="sb-item" x-text="'页面 ' + fmtNum(page.widthMm) + ' × ' + fmtNum(page.heightMm) + ' mm · 间隙 ' + fmtNum(page.gapMm) + ' mm · ' + page.dpi + ' dpi'"></span>
+    <span class="sb-item" x-text="zoomPct + '%'"></span>
+  </footer>
+</div>
+
+<!-- ============ 历史版本弹窗 ============ -->
+<div class="modal-backdrop" x-show="versionsOpen" @click.self="versionsOpen = false" x-cloak @keydown.escape.window="versionsOpen = false">
+  <div class="modal modal-lg" role="dialog" aria-modal="true">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title">历史版本</div>
+        <div class="modal-sub">每次保存都会自动生成快照，可随时回滚到任意历史版本</div>
+      </div>
+      <button class="modal-close" @click="versionsOpen = false">×</button>
+    </div>
+    <div class="modal-body">
+      <div x-show="versionsLoading" class="muted" style="padding:20px;text-align:center">正在加载版本记录…</div>
+      <div x-show="!versionsLoading && versions.length === 0" class="empty" style="padding:30px">暂无历史版本</div>
+      <div class="version-list" x-show="!versionsLoading && versions.length">
+        <template x-for="v in versions" :key="v.id">
+          <div class="version-row">
+            <div class="v-main">
+              <div class="v-title">
+                <span x-text="'v' + v.version"></span>
+                <span class="badge badge-green" x-show="v.isCurrent">当前内容</span>
+                <span class="muted small" style="font-weight:400" x-text="fmtDateTime(v.savedAt)"></span>
+              </div>
+              <div class="v-meta">
+                <span x-text="v.widthMm + ' × ' + v.heightMm + ' mm · ' + v.objectCount + ' 个对象'"></span>
+                <span x-show="v.objectSummary" x-text="' · ' + v.objectSummary"></span>
+              </div>
+            </div>
+            <button class="btn btn-sm" @click="restoreVersion(v)" :disabled="v.isCurrent" :title="v.isCurrent ? '与当前模板内容一致' : '回滚到此版本'">恢复此版本</button>
+          </div>
+        </template>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <span class="muted small" style="margin-right:auto">恢复操作本身也会记录为一个新版本，不用担心覆盖。</span>
+      <button class="btn" @click="versionsOpen = false">关闭</button>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

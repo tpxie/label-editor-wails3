@@ -1,0 +1,146 @@
+/* global Alpine, App, PrintDialog, LabelModel */
+function templatesPage() {
+  return {
+    loading: true,
+    items: [],
+    categories: [],
+    q: '',
+    category: '',
+    createOpen: false,
+    creating: false,
+    defaultDpi: 203,
+    form: { name: '', category: '', widthMm: 60, heightMm: 40, gapMm: 2, dpi: 203 },
+    presets: LabelModel.PAGE_PRESETS,
+
+    init() {
+      const params = new URLSearchParams(location.search);
+      if (params.get('category')) this.category = params.get('category');
+      this.load();
+      App.api('GET', '/api/settings').then((s) => {
+        if (s && s.defaultDpi) this.defaultDpi = Number(s.defaultDpi) || 203;
+      }).catch(() => {});
+    },
+
+    async load() {
+      this.loading = true;
+      try {
+        const qs = new URLSearchParams();
+        if (this.q.trim()) qs.set('q', this.q.trim());
+        if (this.category) qs.set('category', this.category);
+        const [items, cats] = await Promise.all([
+          App.api('GET', '/api/templates' + (qs.toString() ? '?' + qs.toString() : '')),
+          App.api('GET', '/api/templates/categories')
+        ]);
+        this.items = items;
+        const catSet = new Set(cats);
+        items.forEach((t) => catSet.add(t.category));
+        this.categories = Array.from(catSet).filter(Boolean);
+      } catch (e) {
+        App.toast('加载失败：' + e.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    paperStyle(t) {
+      const maxW = 168, maxH = 88;
+      const s = Math.min(maxW / Math.max(1, t.widthMm), maxH / Math.max(1, t.heightMm));
+      const w = Math.max(58, Math.round(t.widthMm * s) + 16);
+      const h = Math.max(36, Math.round(t.heightMm * s) + 14);
+      return 'width:' + w + 'px;height:' + h + 'px';
+    },
+
+    fmt(iso) { return App.fmtDate(iso); },
+
+    openCreate() {
+      this.form = { name: '', category: this.category || '', widthMm: 60, heightMm: 40, gapMm: 2, dpi: this.defaultDpi || 203 };
+      this.createOpen = true;
+    },
+
+    applyPreset(idx) {
+      const i = Number(idx);
+      if (isNaN(i) || i < 0) return;
+      const p = this.presets[i];
+      if (!p) return;
+      this.form.widthMm = p.widthMm;
+      this.form.heightMm = p.heightMm;
+      this.form.gapMm = p.gapMm;
+    },
+
+    async create() {
+      if (this.creating) return;
+      const name = this.form.name.trim();
+      if (!name) { App.toast('请输入模板名称', 'warn'); return; }
+      if (!(this.form.widthMm >= 5 && this.form.widthMm <= 1000) || !(this.form.heightMm >= 5 && this.form.heightMm <= 1000)) {
+        App.toast('标签尺寸需在 5–1000 mm 之间', 'warn');
+        return;
+      }
+      this.creating = true;
+      try {
+        const t = await App.api('POST', '/api/templates', {
+          name: name,
+          category: this.form.category.trim() || '未分类',
+          widthMm: Number(this.form.widthMm),
+          heightMm: Number(this.form.heightMm),
+          gapMm: Number(this.form.gapMm) || 0,
+          dpi: Number(this.form.dpi) || 203
+        });
+        location.href = '/editor.html?id=' + t.id;
+      } catch (e) {
+        App.toast('创建失败：' + e.message, 'error');
+      } finally {
+        this.creating = false;
+      }
+    },
+
+    edit(t) { location.href = '/editor.html?id=' + t.id; },
+
+    print(t) { PrintDialog.open({ templateId: t.id, templateName: t.name }); },
+
+    async rename(t) {
+      const newName = await App.prompt('重命名标签', '请输入新的标签模板名称（显示在模板库、编辑器标题与打印记录中）。', {
+        value: t.name,
+        placeholder: '标签名称',
+        okText: '保存名称',
+        maxLength: 100
+      });
+      if (newName == null) return;
+      const name = newName.trim();
+      if (!name) { App.toast('标签名称不能为空', 'warn'); return; }
+      if (name === t.name) return;
+      try {
+        const updated = await App.api('PUT', '/api/templates/' + t.id, { name: name });
+        t.name = updated.name;
+        t.updatedAt = updated.updatedAt;
+        App.toast('标签名称已修改', 'success');
+        // 重新加载以使排序与搜索结果保持最新
+        this.load();
+      } catch (e) {
+        App.toast('重命名失败：' + e.message, 'error');
+      }
+    },
+
+    async duplicate(t) {
+      try {
+        await App.api('POST', '/api/templates/' + t.id + '/duplicate', {});
+        App.toast('已复制模板', 'success');
+        this.load();
+      } catch (e) {
+        App.toast('复制失败：' + e.message, 'error');
+      }
+    },
+
+    async remove(t) {
+      const ok = await App.confirm('删除模板', '确定要删除模板「' + t.name + '」吗？\n历史打印记录会保留，但此操作无法撤销。', { okText: '删除', danger: true });
+      if (!ok) return;
+      try {
+        await App.api('DELETE', '/api/templates/' + t.id);
+        App.toast('模板已删除', 'success');
+        this.load();
+      } catch (e) {
+        App.toast('删除失败：' + e.message, 'error');
+      }
+    }
+  };
+}
+window.templatesPage = templatesPage;

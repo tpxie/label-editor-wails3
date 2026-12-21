@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>打印设置 · 标签工坊</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+  <script defer src="/js/common.js?v=5"></script>
+  <script defer src="/js/cselect.js?v=5"></script>
+  <script defer src="/js/pages/settings.js?v=5"></script>
+  <script defer src="/js/windowchrome.js?v=1"></script>
+  <script type="module" src="/wails/runtime.js"></script>
+  <script defer src="/vendor/alpine.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <a class="brand" href="/">
+        <span class="brand-logo">▦</span>
+        <span>标签工坊<small>标签编辑与本机打印</small></span>
+      </a>
+      <nav class="app-nav">
+        <a href="/">模板</a>
+        <a href="/datasources.html">数据源</a>
+        <a href="/print.html">打印记录</a>
+        <a href="/settings.html" class="active">打印设置</a>
+      </nav>
+      <div class="app-header-right">
+        <span class="header-tagline">本机打印 · PDF 导出</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-wrap" x-data="settingsPage()" x-cloak>
+    <div class="page-head">
+      <div>
+        <div class="page-title">打印设置</div>
+        <div class="page-subtitle">选择宿主机（当前 Windows 电脑）上已安装的打印机，并配置 TSPL 打印参数与默认选项。设置保存在本机数据目录中。</div>
+      </div>
+      <div class="page-actions">
+        <button class="btn" @click="load()" :disabled="saving">↻ 刷新打印机 / 重新加载</button>
+        <button class="btn btn-primary btn-lg" @click="save()" :disabled="saving || loading" x-text="saving ? '保存中…' : '保存设置'"></button>
+      </div>
+    </div>
+
+    <div x-show="loading" class="empty">正在加载…</div>
+
+    <div class="settings-grid" x-show="!loading && loaded">
+      <!-- 左：本机打印机 -->
+      <section class="card settings-card">
+        <h3>🖨️ 本机打印机</h3>
+        <div class="card-desc">
+          直接调用当前宿主机 Windows 已安装的打印机：应用把 TSPL 原始指令通过系统打印后台处理程序（RAW 数据类型）发送给打印机，无需 SMB 共享或额外账号。
+        </div>
+
+        <div class="form-stack">
+          <div class="field">
+            <label class="field-label">目标打印机</label>
+            <div class="cselect"
+                 x-data="cselect({ get: () => form.printerName, set: (v) => { form.printerName = v; }, options: () => buildPrinterOptions(printers, defaultPrinter, form.printerName), placeholder: '跟随系统默认打印机', menuMinWidth: 360, menuMaxHeight: 300 })"
+                 :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false"
+                 @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+              <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+              </button>
+              <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                <template x-for="opt in options()" :key="String(opt.value)">
+                  <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                    <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                  </button>
+                </template>
+              </div>
+            </div>
+            <div class="field-hint">
+              留空表示跟随 Windows 系统默认打印机。提交打印时优先使用这里选中的打印机；未选择时使用系统默认打印机。
+            </div>
+          </div>
+
+          <div class="hint-box">
+            <b>当前系统打印机</b><br>
+            <span x-text="printers.length ? ('检测到 ' + printers.length + ' 台本机打印机') : '未检测到本机打印机'"></span>
+            <template x-if="defaultPrinter">
+              <span>，系统默认：<b x-text="defaultPrinter"></b></span>
+            </template>
+            <template x-if="printersError">
+              <div class="text-danger" style="margin-top:6px" x-text="'枚举打印机失败：' + printersError"></div>
+            </template>
+            <div style="margin-top:8px">· 若列表中没有目标打印机，请先在 Windows「设置 → 蓝牙和设备 → 打印机和扫描仪」中安装并确认可正常打印。</div>
+            <div>· TSPL 标签机建议安装为本地端口 / USB / 网络端口打印机，不要勾选“启用双向支持”之外的额外驱动转换；本应用发送的是 RAW 指令。</div>
+            <div>· 点击右上角「刷新打印机」可重新枚举当前系统打印机。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右：打印参数与说明 -->
+      <div class="flex" style="flex-direction:column;gap:18px">
+        <section class="card settings-card">
+          <h3>⚙️ TSPL 打印参数</h3>
+          <div class="card-desc">写入每份 TSPL 任务头部的打印机参数，按现场标签纸和碳带调整即可。</div>
+          <div class="form-stack">
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label">打印浓度 DENSITY（0–15）</label>
+                <div class="range-row">
+                  <input type="range" min="0" max="15" step="1" x-model.number="form.density">
+                  <span class="range-val" x-text="form.density"></span>
+                </div>
+                <div class="field-hint">常用 8–12，字迹偏淡调大，碳带起皱调小。</div>
+              </div>
+              <div class="field">
+                <label class="field-label">打印速度 SPEED（1–6，英寸/秒）</label>
+                <div class="range-row">
+                  <input type="range" min="1" max="6" step="1" x-model.number="form.speed">
+                  <span class="range-val" x-text="form.speed"></span>
+                </div>
+                <div class="field-hint">越小越慢越清晰，常用 3–4。</div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="field-label">文本打印方式</label>
+              <div class="cselect" x-data="cselect({ get: () => form.textMode, set: (v) => { form.textMode = v; }, options: [{ value: 'hybrid', label: '混合模式（推荐）：英文/数字用打印机内置字体，中文用位图' }, { value: 'bitmap', label: '全部位图：所有文本都按编辑器字体渲染成位图（最接近所见即所得）' }], menuMinWidth: 380, menuMaxHeight: 220 })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+                <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                  <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+                </button>
+                <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                  <template x-for="opt in options()" :key="String(opt.value)">
+                    <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                      <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+              <div class="field-hint">
+                混合模式：纯 ASCII 文本（无引号/反斜杠、未旋转）使用 TSPL <code>TEXT</code> 内置点阵字体；
+                含中文、旋转或带特殊字符的文本由 Go 服务端使用 Noto Sans SC 渲染成点阵位图。
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label">新建模板默认 DPI</label>
+                <div class="cselect" x-data="cselect({ get: () => form.defaultDpi, set: (v) => { form.defaultDpi = Number(v); }, options: [{ value: 203, label: '203 dpi' }, { value: 300, label: '300 dpi' }] })" :class="{ open: open }" @click.outside="open = false" @keydown.escape.stop="open = false" @scroll.window.capture="onScroll($event)" @resize.window="open = false">
+                  <button type="button" class="cselect-btn" x-ref="btn" @click="toggle()" :title="displayLabel()">
+                    <span class="cselect-value" x-text="displayLabel()"></span><span class="cselect-caret"></span>
+                  </button>
+                  <div class="cselect-menu" x-ref="menu" x-show="open" x-cloak :style="menuStyle">
+                    <template x-for="opt in options()" :key="String(opt.value)">
+                      <button type="button" class="cselect-option" :class="{ selected: isSelected(opt.value) }" @click="choose(opt.value)">
+                        <span class="cselect-option-label" x-text="opt.label"></span><span class="cselect-check">✓</span>
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label">默认打印份数</label>
+                <input class="input" type="number" min="1" max="999" step="1" x-model.number="form.defaultCopies">
+              </div>
+            </div>
+
+            <div class="field" style="max-width:240px">
+              <label class="field-label">序列号默认起始值</label>
+              <input class="input" type="number" step="1" x-model.number="form.sequenceStart">
+              <div class="field-hint">对应模板中的 <code style="font-family:var(--mono)">{{@seq}}</code>；打印时可临时修改。</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card settings-card">
+          <h3>ℹ️ 关于打印通道</h3>
+          <div class="card-desc" style="margin-bottom:10px">
+            桌面应用只负责提交任务，Go 服务端生成 TSPL 后写入本机打印队列并通过 Windows 打印后台处理程序发送到宿主机打印机。<br>
+            · 任务状态：<span class="badge badge-amber">排队中</span> → <span class="badge badge-blue">发送中</span> → <span class="badge badge-green">已完成</span> / <span class="badge badge-red">失败</span><br>
+            · 失败原因（打印机名称不存在、打印机离线、后台处理程序拒绝等）会记录在「打印记录」中，可一键重试。<br>
+            · 条码 / 二维码使用原生 <code style="font-family:var(--mono)">BARCODE</code> / <code style="font-family:var(--mono)">QRCODE</code> 指令；旋转对象、非 ASCII 条码自动回退为 1bit 位图（<code style="font-family:var(--mono)">BITMAP</code>），保证位置与方向正确。<br>
+            · 导出 PDF 使用 Go <code style="font-family:var(--mono)">fpdf</code> 嵌入中文字体，尺寸按 mm→pt 精确换算。
+          </div>
+          <div class="info-banner">
+            本应用为 Wails v3 桌面程序，数据保存在本机用户配置目录（可用环境变量 <code style="font-family:var(--mono)">DATA_DIR</code> 覆盖），包含 SQLite 数据库、上传图片与打印任务载荷。
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

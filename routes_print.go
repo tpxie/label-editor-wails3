@@ -1,0 +1,496 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type jobParamsCtx struct {
+	TemplateID     int64
+	TemplateName   string
+	Doc            Doc
+	DataSourceID   *int64
+	DataSourceName string
+	DataSource     *DataSourceData
+	Settings       Settings
+	Copies         int
+	SequenceStart  int
+	RecordRange    any
+}
+
+func (s *Server) loadTemplateForPrint(idVal any) (*templateRow, Doc, error) {
+	id, ok := toPositiveID(idVal)
+	if !ok {
+		return nil, Doc{}, httpErr(http.StatusBadRequest, "缺少模板 ID")
+	}
+	row, err := scanTemplateRow(s.db.QueryRow("SELECT id, name, category, doc_json, width_mm, height_mm, created_at, updated_at FROM templates WHERE id = ?", id))
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, Doc{}, httpErr(http.StatusNotFound, "模板不存在")
+		}
+		return nil, Doc{}, err
+	}
+	var raw any
+	if err := json.Unmarshal([]byte(row.DocJSON), &raw); err != nil {
+		return nil, Doc{}, httpErr(http.StatusInternalServerError, "模板数据损坏，无法读取")
+	}
+	doc, err := normalizeDocValue(raw)
+	if err != nil {
+		return nil, Doc{}, httpErr(http.StatusInternalServerError, "模板数据损坏，无法读取")
+	}
+	return row, doc, nil
+}
+
+func toPositiveID(v any) (int64, bool) {
+	if v == nil {
+		return 0, false
+	}
+	if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
+		return 0, false
+	}
+	f, ok := numericValue(v)
+	if !ok {
+		return 0, false
+	}
+	n := int64(f)
+	if n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+func (s *Server) loadDataSourceForPrint(idVal any) (*DataSourceData, error) {
+	if idVal == nil {
+		return nil, nil
+	}
+	if s, ok := idVal.(string); ok && strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	f, ok := numericValue(idVal)
+	if !ok || int64(f) == 0 {
+		return nil, nil
+	}
+	id := int64(f)
+	row, err := s.getDataSourceRow(id)
+	if err != nil {
+		return nil, err
+	}
+	columns, rows := parseDataSourceRow(row)
+	return &DataSourceData{ID: row.ID, Name: row.Name, Columns: columns, Rows: rows}, nil
+}
+
+func (s *Server) resolveJobParams(body map[string]any) (*jobParamsCtx, error) {
+	settings := s.settings.Get()
+	tpl, doc, err := s.loadTemplateForPrint(body["templateId"])
+	if err != nil {
+		return nil, err
+	}
+	ds, err := s.loadDataSourceForPrint(body["dataSourceId"])
+	if err != nil {
+		return nil, err
+	}
+	copies := 0
+	if v, ok := body["copies"]; !ok || v == nil || (strOf(v) == "" && isString(v)) {
+		copies = parseCopies(settings.DefaultCopies)
+	} else {
+		copies = parseCopies(v)
+	}
+	sequenceStart := settings.SequenceStart
+	if v, ok := body["sequenceStart"]; ok && v != nil && !(isString(v) && strings.TrimSpace(strOf(v)) == "") {
+		if f, ok := numericValue(v); ok {
+			sequenceStart = int(jsRound(f))
+		}
+	}
+	recordRange := body["recordRange"]
+	if recordRange == nil || (isString(recordRange) && strings.TrimSpace(strOf(recordRange)) == "") {
+		recordRange = nil
+	}
+	ctx := &jobParamsCtx{
+		TemplateID:    tpl.ID,
+		TemplateName:  tpl.Name,
+		Doc:           doc,
+		DataSource:    ds,
+		Settings:      settings,
+		Copies:        copies,
+		SequenceStart: sequenceStart,
+		RecordRange:   recordRange,
+	}
+	if ds != nil {
+		id := ds.ID
+		ctx.DataSourceID = &id
+		ctx.DataSourceName = ds.Name
+	}
+	return ctx, nil
+}
+
+func isString(v any) bool {
+	_, ok := v.(string)
+	return ok
+}
+
+func formatJob(s *Server, row *JobRow) map[string]any {
+	if row == nil {
+		return nil
+	}
+	var recordRange any = nil
+	if row.RecordRangeJSON != "" {
+		_ = json.Unmarshal([]byte(row.RecordRangeJSON), &recordRange)
+	}
+	hasPayload := false
+	if row.PayloadFile.Valid && row.PayloadFile.String != "" {
+		if _, err := os.Stat(s.queue.jobFileFor(row.ID)); err == nil {
+			hasPayload = true
+		}
+	}
+	var templateID any
+	if row.TemplateID.Valid {
+		templateID = row.TemplateID.Int64
+	}
+	var dataSourceID any
+	if row.DataSourceID.Valid {
+		dataSourceID = row.DataSourceID.Int64
+	}
+	var errVal any
+	if row.Error.Valid && row.Error.String != "" {
+		errVal = row.Error.String
+	}
+	var finishedAt any
+	if row.FinishedAt.Valid && row.FinishedAt.String != "" {
+		finishedAt = row.FinishedAt.String
+	}
+	return map[string]any{
+		"id":             row.ID,
+		"templateId":     templateID,
+		"templateName":   row.TemplateName,
+		"dataSourceId":   dataSourceID,
+		"dataSourceName": row.DataSourceName,
+		"copies":         row.Copies,
+		"totalLabels":    row.TotalLabels,
+		"recordRange":    recordRange,
+		"status":         row.Status,
+		"payloadSummary": row.PayloadSummary,
+		"error":          errVal,
+		"createdAt":      row.CreatedAt,
+		"finishedAt":     finishedAt,
+		"hasPayload":     hasPayload,
+	}
+}
+
+type jobMeta struct {
+	TemplateID     int64
+	TemplateName   string
+	DataSourceID   *int64
+	DataSourceName string
+	Copies         int
+	RecordRange    any
+	ParamsJSON     map[string]any
+}
+
+func (s *Server) saveNewJob(meta jobMeta, payload []byte, summary string, totalLabels int) (*JobRow, error) {
+	now := nowISO()
+	rangeJSON := "null"
+	if meta.RecordRange != nil {
+		b, err := json.Marshal(meta.RecordRange)
+		if err == nil {
+			rangeJSON = string(b)
+		}
+	}
+	paramsJSON := "{}"
+	if meta.ParamsJSON != nil {
+		if b, err := json.Marshal(meta.ParamsJSON); err == nil {
+			paramsJSON = string(b)
+		}
+	}
+	var dsID any
+	if meta.DataSourceID != nil {
+		dsID = *meta.DataSourceID
+	}
+	res, err := s.db.Exec(`INSERT INTO print_jobs
+		(template_id, template_name, data_source_id, data_source_name, copies, total_labels, record_range_json,
+		 status, payload_summary, params_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
+		meta.TemplateID, meta.TemplateName, dsID, meta.DataSourceName, meta.Copies, totalLabels, rangeJSON,
+		summary, paramsJSON, now)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	fileName := fmt.Sprintf("job-%d.tspl", id)
+	full := s.queue.jobFileFor(id)
+	if err := os.WriteFile(full, payload, 0o644); err != nil {
+		_, _ = s.db.Exec("DELETE FROM print_jobs WHERE id = ?", id)
+		return nil, err
+	}
+	if _, err := s.db.Exec("UPDATE print_jobs SET payload_file = ? WHERE id = ?", fileName, id); err != nil {
+		return nil, err
+	}
+	return getJobRow(s.db, id)
+}
+
+func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
+	body, err := readJSONMap(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	ctx, err := s.resolveJobParams(body)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	payload, err := generatePrintPayload(s.cfg, &ctx.Doc, ctx.DataSource, ctx.RecordRange, ctx.Copies, ctx.SequenceStart, ctx.Settings)
+	if err != nil {
+		writeError(w, httpErr(http.StatusBadRequest, err.Error()))
+		return
+	}
+	paramsJSON := map[string]any{
+		"templateId":    ctx.TemplateID,
+		"dataSourceId":  nil,
+		"recordRange":   ctx.RecordRange,
+		"copies":        ctx.Copies,
+		"sequenceStart": ctx.SequenceStart,
+	}
+	if ctx.DataSourceID != nil {
+		paramsJSON["dataSourceId"] = *ctx.DataSourceID
+	}
+	row, err := s.saveNewJob(jobMeta{
+		TemplateID:     ctx.TemplateID,
+		TemplateName:   ctx.TemplateName,
+		DataSourceID:   ctx.DataSourceID,
+		DataSourceName: ctx.DataSourceName,
+		Copies:         ctx.Copies,
+		RecordRange:    ctx.RecordRange,
+		ParamsJSON:     paramsJSON,
+	}, payload.Buffer, payload.Summary, payload.TotalLabels)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	s.queue.Enqueue(row.ID)
+	writeJSON(w, http.StatusCreated, formatJob(s, row))
+}
+
+func (s *Server) handlePrintJobsList(w http.ResponseWriter, r *http.Request) {
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			limit = n
+		}
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	var where []string
+	var args []any
+	if status != "" {
+		where = append(where, "status = ?")
+		args = append(args, status)
+	}
+	if tid := strings.TrimSpace(r.URL.Query().Get("templateId")); tid != "" {
+		if id, err := strconv.ParseInt(tid, 10, 64); err == nil {
+			where = append(where, "template_id = ?")
+			args = append(args, id)
+		}
+	}
+	sqlStr := jobSelectColumns
+	if len(where) > 0 {
+		sqlStr += " WHERE " + strings.Join(where, " AND ")
+	}
+	sqlStr += " ORDER BY id DESC LIMIT ?"
+	args = append(args, limit)
+	rows, err := s.db.Query(sqlStr, args...)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		row, err := scanJobRow(rows)
+		if err != nil {
+			continue
+		}
+		out = append(out, formatJob(s, row))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) mustJobRow(id int64) (*JobRow, error) {
+	row, err := getJobRow(s.db, id)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, httpErr(http.StatusNotFound, "打印任务不存在")
+		}
+		return nil, err
+	}
+	return row, nil
+}
+
+func (s *Server) handlePrintJobGet(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	row, err := s.mustJobRow(id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, formatJob(s, row))
+}
+
+func (s *Server) handlePrintJobPayload(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	row, err := s.mustJobRow(id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	full := s.queue.jobFileFor(row.ID)
+	data, err := os.ReadFile(full)
+	if err != nil {
+		writeError(w, httpErr(http.StatusNotFound, "任务载荷文件不存在"))
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="job-%d.tspl"`, row.ID))
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handlePrintJobRetry(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	old, err := s.mustJobRow(id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if old.Status == "queued" || old.Status == "sent" {
+		writeError(w, httpErr(http.StatusConflict, "该任务正在处理中，无法重试"))
+		return
+	}
+	var params map[string]any
+	if old.ParamsJSON.Valid && old.ParamsJSON.String != "" {
+		_ = json.Unmarshal([]byte(old.ParamsJSON.String), &params)
+	}
+	if params == nil {
+		writeError(w, httpErr(http.StatusBadRequest, "该任务缺少原始参数，无法重试"))
+		return
+	}
+	if _, ok := toPositiveID(params["templateId"]); !ok {
+		writeError(w, httpErr(http.StatusBadRequest, "该任务缺少原始参数，无法重试"))
+		return
+	}
+	var recordRange any
+	if old.RecordRangeJSON != "" {
+		_ = json.Unmarshal([]byte(old.RecordRangeJSON), &recordRange)
+	}
+	oldFile := s.queue.jobFileFor(old.ID)
+	if _, statErr := os.Stat(oldFile); statErr == nil {
+		bytesData, err := os.ReadFile(oldFile)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		row, err := s.saveNewJob(jobMeta{
+			TemplateID:     old.TemplateID.Int64,
+			TemplateName:   old.TemplateName,
+			DataSourceID:   nullableInt64Ptr(old.DataSourceID),
+			DataSourceName: old.DataSourceName,
+			Copies:         old.Copies,
+			RecordRange:    recordRange,
+			ParamsJSON:     params,
+		}, bytesData, old.PayloadSummary, old.TotalLabels)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		s.queue.Enqueue(row.ID)
+		writeJSON(w, http.StatusCreated, formatJob(s, row))
+		return
+	}
+	ctx, err := s.resolveJobParams(params)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	payload, err := generatePrintPayload(s.cfg, &ctx.Doc, ctx.DataSource, ctx.RecordRange, ctx.Copies, ctx.SequenceStart, ctx.Settings)
+	if err != nil {
+		writeError(w, httpErr(http.StatusBadRequest, err.Error()))
+		return
+	}
+	row, err := s.saveNewJob(jobMeta{
+		TemplateID:     ctx.TemplateID,
+		TemplateName:   ctx.TemplateName,
+		DataSourceID:   ctx.DataSourceID,
+		DataSourceName: ctx.DataSourceName,
+		Copies:         ctx.Copies,
+		RecordRange:    ctx.RecordRange,
+		ParamsJSON:     params,
+	}, payload.Buffer, payload.Summary, payload.TotalLabels)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	s.queue.Enqueue(row.ID)
+	writeJSON(w, http.StatusCreated, formatJob(s, row))
+}
+
+func nullableInt64Ptr(v sql.NullInt64) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	n := v.Int64
+	return &n
+}
+
+func (s *Server) handleExportPDF(w http.ResponseWriter, r *http.Request) {
+	body, err := readJSONMap(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	ctx, err := s.resolveJobParams(body)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	built, err := buildLabels(&ctx.Doc, ctx.DataSource, ctx.RecordRange, ctx.Copies, ctx.SequenceStart, time.Now(), false)
+	if err != nil {
+		writeError(w, httpErr(http.StatusBadRequest, err.Error()))
+		return
+	}
+	pdfBytes, err := generatePdf(s.cfg, &ctx.Doc, built.Labels, ctx.TemplateName)
+	if err != nil {
+		writeError(w, httpErr(http.StatusBadRequest, err.Error()))
+		return
+	}
+	fallback := fmt.Sprintf("label-%d.pdf", ctx.TemplateID)
+	utf8Name := url.PathEscape(ctx.TemplateName + ".pdf")
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fallback, utf8Name))
+	w.Header().Set("Content-Length", strconv.Itoa(len(pdfBytes)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(pdfBytes)
+}

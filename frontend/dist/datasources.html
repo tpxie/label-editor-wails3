@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>数据源 · 标签工坊</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+  <script defer src="/js/common.js?v=5"></script>
+  <script defer src="/js/pages/datasources.js"></script>
+  <script defer src="/js/windowchrome.js?v=1"></script>
+  <script type="module" src="/wails/runtime.js"></script>
+  <script defer src="/vendor/alpine.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <a class="brand" href="/">
+        <span class="brand-logo">▦</span>
+        <span>标签工坊<small>标签编辑与本机打印</small></span>
+      </a>
+      <nav class="app-nav">
+        <a href="/">模板</a>
+        <a href="/datasources.html" class="active">数据源</a>
+        <a href="/print.html">打印记录</a>
+        <a href="/settings.html">打印设置</a>
+      </nav>
+      <div class="app-header-right">
+        <span class="header-tagline">本机打印 · PDF 导出</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-wrap" x-data="datasourcesPage()" x-cloak>
+    <div class="page-head">
+      <div>
+        <div class="page-title">数据源</div>
+        <div class="page-subtitle">维护打印用的字段数据（手动表格或 CSV 导入）。模板中用 <code style="font-family:var(--mono)">{{字段名}}</code> 引用，打印时逐条记录展开。</div>
+      </div>
+      <div class="page-actions">
+        <button class="btn" @click="openImport()">导入 CSV</button>
+        <button class="btn btn-primary" @click="createBlank()">＋ 新建数据源</button>
+      </div>
+    </div>
+
+    <div x-show="loading" class="empty">正在加载…</div>
+
+    <template x-if="!loading && list.length === 0">
+      <div class="empty">
+        <div class="empty-icon">🗂️</div>
+        <h3>还没有数据源</h3>
+        <p>可以手动新建一个表格，或直接导入 CSV 文件（第一行作为列名）。</p>
+        <div class="flex gap-8" style="justify-content:center">
+          <button class="btn" @click="openImport()">导入 CSV</button>
+          <button class="btn btn-primary" @click="createBlank()">＋ 新建数据源</button>
+        </div>
+      </div>
+    </template>
+
+    <div class="ds-layout" x-show="!loading && list.length">
+      <!-- 左侧列表 -->
+      <aside class="card" style="padding:12px">
+        <div class="ds-list">
+          <template x-for="d in list" :key="d.id">
+            <button class="ds-item" :class="{ active: d.id === currentId }" @click="select(d.id)">
+              <span class="ds-name" x-text="d.name"></span>
+              <span class="ds-meta">
+                <span x-text="d.rowCount + ' 条 · ' + d.columns.length + ' 列'"></span>
+                <span x-show="d.type === 'csv'"> · CSV</span>
+              </span>
+            </button>
+          </template>
+        </div>
+      </aside>
+
+      <!-- 右侧编辑器 -->
+      <section class="ds-editor" x-show="currentId !== null">
+        <div class="card" style="padding:16px 18px">
+          <div class="ds-head">
+            <input class="input" type="text" x-model="name" placeholder="数据源名称" style="font-weight:600">
+            <span class="badge" x-text="type === 'csv' ? 'CSV 导入' : '手动表格'"></span>
+            <span class="muted small" x-show="dirty">● 未保存</span>
+            <span class="muted small" x-show="!dirty" x-text="'已保存 · ' + fmt(updatedAt)"></span>
+            <span class="grow"></span>
+            <button class="btn btn-sm" @click="addColumn()">＋ 添加列</button>
+            <button class="btn btn-sm" @click="addRow()">＋ 添加行</button>
+            <button class="btn btn-sm btn-primary" @click="save()" :disabled="saving || !dirty" x-text="saving ? '保存中…' : '保存数据源'"></button>
+            <button class="btn btn-sm btn-danger" @click="remove()" title="删除数据源">删除</button>
+          </div>
+
+          <div class="table-wrap" style="max-height:calc(100vh - 270px)">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th class="row-idx">#</th>
+                  <template x-for="(col, ci) in columns" :key="ci">
+                    <th style="min-width:130px">
+                      <div class="flex items-center gap-8">
+                        <input class="cell-input" style="font-weight:600;color:var(--text)" :value="col"
+                               @change="renameColumn(ci, $event.target.value); $event.target.value = columns[ci]"
+                               :title="'点击修改列名：' + col">
+                        <button class="btn btn-sm btn-ghost" style="height:22px;width:22px;padding:0;flex-shrink:0"
+                                @click="removeColumn(ci)" title="删除此列">×</button>
+                      </div>
+                    </th>
+                  </template>
+                  <th class="row-actions">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="(row, ri) in rows" :key="ri">
+                  <tr>
+                    <td class="row-idx" x-text="ri + 1"></td>
+                    <template x-for="(col, ci) in columns" :key="ci">
+                      <td>
+                        <input class="cell-input" :value="row[col]" @input="row[col] = $event.target.value" placeholder="—">
+                      </td>
+                    </template>
+                    <td class="row-actions">
+                      <button class="btn btn-sm btn-ghost" style="color:var(--danger);height:26px;padding:0 8px" @click="removeRow(ri)" title="删除此行">删除</button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+            <div x-show="rows.length === 0" class="muted small" style="padding:20px;text-align:center">
+              暂无数据行，点击上方「＋ 添加行」开始录入。
+            </div>
+          </div>
+          <div class="muted small" style="margin-top:10px">
+            共 <b x-text="rows.length"></b> 条记录 · <b x-text="columns.length"></b> 列。
+            修改列名后回车或失焦生效；模板中 <code style="font-family:var(--mono)">{{字段名}}</code> 使用此处列名。
+            单个数据源最多 5000 行、100 列。
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- CSV 导入弹窗 -->
+    <div class="modal-backdrop" x-show="importOpen" @click.self="importOpen = false" x-cloak>
+      <div class="modal modal-lg" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <div><div class="modal-title">导入 CSV</div><div class="modal-sub">第一行作为列名，支持逗号 / 分号 / Tab 分隔，UTF-8（可带 BOM）</div></div>
+          <button class="modal-close" @click="importOpen = false">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-stack">
+            <div class="field">
+              <label class="field-label">选择 CSV 文件（最大 5MB、5000 行）</label>
+              <input class="input" type="file" accept=".csv,.txt,text/csv,text/plain" @change="onImportFile($event)" style="padding:6px 8px">
+              <div class="field-hint" x-show="importFileName" x-text="'已选择：' + importFileName + ' · ' + (importSize / 1024).toFixed(1) + ' KB'"></div>
+            </div>
+            <div class="field" x-show="importCsv">
+              <label class="field-label">前几行预览</label>
+              <pre id="csv-preview" style="margin:0;padding:10px 12px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;font-family:var(--mono);font-size:12px;white-space:pre-wrap;word-break:break-all;color:var(--text-2)"></pre>
+            </div>
+            <div class="field">
+              <label class="field-label">数据源名称</label>
+              <input class="input" type="text" x-model="importName" placeholder="例如：产品清单">
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn" @click="importOpen = false">取消</button>
+          <button class="btn btn-primary" @click="doImport()" :disabled="importing || !importCsv.trim()" x-text="importing ? '导入中…' : '导入为数据源'"></button>
+        </div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,30 @@
+version: '3'
+
+vars:
+  APP_NAME: label-editor
+  BIN_DIR: bin
+
+tasks:
+  build:
+    summary: 构建 Wails v3 桌面应用（Windows GUI）
+    cmds:
+      - go test ./...
+      - go build -tags production -trimpath -buildvcs=false -ldflags "-w -s -H windowsgui" -o "{{.BIN_DIR}}/{{.APP_NAME}}.exe" .
+
+  run:
+    summary: 构建并运行桌面应用
+    deps:
+      - build
+    cmds:
+      - "{{.BIN_DIR}}/{{.APP_NAME}}.exe"
+
+  test:
+    summary: 运行单元测试与接口测试（全部使用模拟打印机）
+    cmds:
+      - go test ./...
+
+  icons:
+    summary: 从 build/appicon.png 重新生成 Windows 图标与 .syso 资源
+    cmds:
+      - wails3 generate icons -input build/appicon.png -windowsfilename build/windows/icon.ico
+      - wails3 generate syso -arch amd64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out label-editor_windows_amd64.syso
