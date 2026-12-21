@@ -187,6 +187,19 @@ func TestTemplateJSONImportAPI(t *testing.T) {
 		t.Fatalf("expected 2 uploads after import, got %d", uploadCount)
 	}
 
+	// 返回首页会调用模板列表（含版本数量）与分类列表，验证不会卡加载
+	res, data = doReq(t, client, "GET", base+"/api/templates", nil, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("template list after import failed: %d %s", res.StatusCode, data)
+	}
+	if items := jsonArray(t, data); len(items) != 2 {
+		t.Fatalf("template list expected 2 items (source + imported), got %d", len(items))
+	}
+	res, data = doReq(t, client, "GET", base+"/api/templates/categories", nil, nil)
+	if res.StatusCode != http.StatusOK || len(jsonArray(t, data)) == 0 {
+		t.Fatalf("template categories failed: %d %s", res.StatusCode, data)
+	}
+
 	// 校验失败：format / version / 字段
 	bad := buildPayload()
 	bad["format"] = "wrong"

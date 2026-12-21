@@ -156,13 +156,18 @@ func (s *Server) handleTemplatesList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	defer rows.Close()
-	out := []map[string]any{}
+	var list []*templateRow
 	for rows.Next() {
 		row, err := scanTemplateRow(rows)
 		if err != nil {
 			continue
 		}
+		list = append(list, row)
+	}
+	rows.Close()
+	// 先关闭结果集，再在 templateSummary 中查询版本数量，避免单连接 SQLite 发生嵌套查询死锁。
+	out := make([]map[string]any, 0, len(list))
+	for _, row := range list {
 		out = append(out, s.templateSummary(row))
 	}
 	writeJSON(w, http.StatusOK, out)
