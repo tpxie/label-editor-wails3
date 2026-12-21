@@ -6,11 +6,12 @@
   <title>标签模板 · 标签工坊</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/app.css">
-  <script defer src="/shared/model.js?v=5"></script>
-  <script defer src="/js/common.js?v=5"></script>
+  <script defer src="/shared/model.js?v=6"></script>
+  <script defer src="/shared/templateJson.js?v=6"></script>
+  <script defer src="/js/common.js?v=6"></script>
   <script defer src="/js/cselect.js?v=5"></script>
-  <script defer src="/js/printdialog.js?v=5"></script>
-  <script defer src="/js/pages/templates.js?v=5"></script>
+  <script defer src="/js/printdialog.js?v=6"></script>
+  <script defer src="/js/pages/templates.js?v=6"></script>
   <script defer src="/js/windowchrome.js?v=1"></script>
   <script type="module" src="/wails/runtime.js"></script>
   <script defer src="/vendor/alpine.min.js"></script>
@@ -41,7 +42,9 @@
         <div class="page-subtitle">在线编辑标签模板、绑定数据源，一键批量打印或导出 PDF</div>
       </div>
       <div class="page-actions">
+        <button class="btn" @click="triggerImport()" :disabled="importing" title="导入本系统导出的 tsc-*.json 标签模板文件" x-text="importing ? '处理中…' : '导入 JSON'"></button>
         <button class="btn btn-primary btn-lg" @click="openCreate()">＋ 新建模板</button>
+        <input type="file" accept=".json,application/json" x-ref="importInput" @change="onImportFile($event)" style="display:none">
       </div>
     </div>
 
@@ -71,7 +74,10 @@
         <div class="empty-icon">🏷️</div>
         <h3>还没有标签模板</h3>
         <p>新建一个模板，拖入文本、条码、二维码或图片，设置好尺寸就能开始打印。</p>
-        <button class="btn btn-primary" @click="openCreate()">＋ 新建第一个模板</button>
+        <div class="flex gap-8" style="justify-content:center">
+          <button class="btn" @click="triggerImport()" :disabled="importing">导入 JSON</button>
+          <button class="btn btn-primary" @click="openCreate()">＋ 新建第一个模板</button>
+        </div>
       </div>
     </template>
 
@@ -101,6 +107,7 @@
             <button class="btn btn-sm btn-primary" @click="edit(t)">编辑</button>
             <button class="btn btn-sm btn-success" @click="print(t)">打印 / 导出</button>
             <span class="spacer"></span>
+            <button class="btn btn-sm btn-ghost" @click="exportJson(t)" title="导出模板 JSON 文件（tsc-标签名称.json）">导出 JSON</button>
             <button class="btn btn-sm btn-ghost" @click="rename(t)" title="修改标签名称">重命名</button>
             <button class="btn btn-sm btn-ghost" @click="duplicate(t)" title="复制模板">复制</button>
             <button class="btn btn-sm btn-ghost" style="color:var(--danger)" @click="remove(t)" title="删除模板">删除</button>

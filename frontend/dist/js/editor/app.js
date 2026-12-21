@@ -295,6 +295,25 @@ function editorPage() {
       }
     },
 
+    async exportJson() {
+      if (!engineInstance) return;
+      try {
+        const displayName = this.name.trim() || '未命名模板';
+        const payload = LabelTemplateJson.buildExport({
+          name: displayName,
+          category: this.category.trim() || '未分类',
+          doc: engineInstance.getDoc()
+        });
+        await App.embedTemplateImages(payload);
+        const filename = LabelTemplateJson.exportFilename(displayName);
+        App.downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), filename);
+        this.statusText = '已导出 ' + filename;
+        App.toast('已导出 ' + filename, 'success');
+      } catch (e) {
+        App.toast('导出 JSON 失败：' + e.message, 'error', 6000);
+      }
+    },
+
     openPrint() {
       PrintDialog.open({
         templateId: this.templateId,

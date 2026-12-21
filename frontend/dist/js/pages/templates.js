@@ -8,6 +8,7 @@ function templatesPage() {
     category: '',
     createOpen: false,
     creating: false,
+    importing: false,
     defaultDpi: 203,
     form: { name: '', category: '', widthMm: 60, heightMm: 40, gapMm: 2, dpi: 203 },
     presets: LabelModel.PAGE_PRESETS,
@@ -96,6 +97,92 @@ function templatesPage() {
     edit(t) { location.href = '/editor.html?id=' + t.id; },
 
     print(t) { PrintDialog.open({ templateId: t.id, templateName: t.name }); },
+
+    // ===== 导出 JSON =====
+    async exportJson(t) {
+      try {
+        const tpl = await App.api('GET', '/api/templates/' + t.id);
+        const payload = LabelTemplateJson.buildExport({
+          name: tpl.name,
+          category: tpl.category,
+          doc: tpl.doc
+        });
+        await App.embedTemplateImages(payload);
+        const filename = LabelTemplateJson.exportFilename(tpl.name);
+        App.downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), filename);
+        App.toast('已导出 ' + filename, 'success');
+      } catch (e) {
+        App.toast('导出 JSON 失败：' + e.message, 'error', 6000);
+      }
+    },
+
+    // ===== 导入 JSON =====
+    triggerImport() {
+      if (this.importing) return;
+      const input = this.$refs.importInput;
+      if (!input) return;
+      input.value = '';
+      input.click();
+    },
+
+    async onImportFile(e) {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      await this.handleImportFile(file);
+    },
+
+    async handleImportFile(file) {
+      if (this.importing) return;
+      this.importing = true;
+      try {
+        if (file.size > 35 * 1024 * 1024) {
+          await App.alert('导入失败', 'JSON 文件过大（最大 35MB）');
+          return;
+        }
+        let text;
+        try {
+          text = await file.text();
+        } catch (err) {
+          await App.alert('导入失败', '读取文件失败：' + err.message);
+          return;
+        }
+        let data;
+        try {
+          data = JSON.parse(String(text).replace(/^\uFEFF/, ''));
+        } catch (err) {
+          await App.alert('JSON 解析失败', '文件不是合法的 JSON 格式：\n' + err.message);
+          return;
+        }
+        let parsed;
+        try {
+          parsed = LabelTemplateJson.parseImport(data);
+        } catch (err) {
+          await App.alert('JSON 校验未通过', err.message);
+          return;
+        }
+        const imageCount = Object.keys(parsed.images || {}).length;
+        const page = parsed.doc.page;
+        const summary = '文件：' + file.name + '\n' +
+          '标签名称：' + parsed.name + '\n' +
+          '分类：' + parsed.category + '\n' +
+          '页面尺寸：' + page.widthMm + ' × ' + page.heightMm + ' mm，间隙 ' + page.gapMm + ' mm，' + page.dpi + ' dpi\n' +
+          '对象数量：' + parsed.doc.objects.length + ' 个\n' +
+          '内嵌图片：' + imageCount + ' 张\n\n' +
+          '确认导入为一个新的标签模板并打开编辑器？';
+        const ok = await App.confirm('导入标签模板 JSON', summary, { okText: '导入并打开', cancelText: '取消' });
+        if (!ok) return;
+        try {
+          const tpl = await App.api('POST', '/api/templates/import', data);
+          App.toast('标签模板已导入', 'success');
+          location.href = '/editor.html?id=' + tpl.id;
+        } catch (err) {
+          await App.alert('导入失败', err.message);
+        }
+      } finally {
+        this.importing = false;
+      }
+    },
 
     async rename(t) {
       const newName = await App.prompt('重命名标签', '请输入新的标签模板名称（显示在模板库、编辑器标题与打印记录中）。', {

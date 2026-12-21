@@ -87,7 +87,7 @@ type sqlError struct {
 func (e *sqlError) Error() string { return e.Message }
 
 func readJSONBody(r *http.Request, dst any) error {
-	const maxBody = 25 * 1024 * 1024
+	const maxBody = 40 * 1024 * 1024
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err != nil {
 		return httpErr(http.StatusBadRequest, "读取请求内容失败")
@@ -105,11 +105,11 @@ func readJSONBody(r *http.Request, dst any) error {
 }
 
 func readJSONMap(r *http.Request) (map[string]any, error) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 25*1024*1024+1))
+	body, err := io.ReadAll(io.LimitReader(r.Body, 40*1024*1024+1))
 	if err != nil {
 		return nil, httpErr(http.StatusBadRequest, "读取请求内容失败")
 	}
-	if len(body) > 25*1024*1024 {
+	if len(body) > 40*1024*1024 {
 		return nil, httpErr(http.StatusRequestEntityTooLarge, "请求内容过大")
 	}
 	if len(strings.TrimSpace(string(body))) == 0 {
@@ -147,6 +147,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/templates", s.handleTemplatesList)
 	mux.HandleFunc("GET /api/templates/categories", s.handleTemplateCategories)
 	mux.HandleFunc("POST /api/templates", s.handleTemplateCreate)
+	mux.HandleFunc("POST /api/templates/import", s.handleTemplateImport)
 	mux.HandleFunc("GET /api/templates/{id}", s.handleTemplateGet)
 	mux.HandleFunc("PUT /api/templates/{id}", s.handleTemplateUpdate)
 	mux.HandleFunc("DELETE /api/templates/{id}", s.handleTemplateDelete)

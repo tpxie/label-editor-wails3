@@ -839,3 +839,12 @@ body { padding-top: var(--titlebar-h); }
 .app-win-btn[data-win="close"]:active { background: #c50f1f; color: #fff; }
 body.editor-body { padding-top: var(--titlebar-h); }
 body.editor-body .ed-root { height: 100%; }
+.alert-msg {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 55vh;
+  overflow-y: auto;
+}

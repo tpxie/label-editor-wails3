@@ -7,18 +7,19 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/app.css">
   <link rel="stylesheet" href="/css/editor.css?v=5">
-  <script defer src="/shared/model.js?v=5"></script>
+  <script defer src="/shared/model.js?v=6"></script>
+  <script defer src="/shared/templateJson.js?v=6"></script>
   <script defer src="/shared/geometry.js?v=5"></script>
   <script defer src="/shared/placeholders.js?v=5"></script>
   <script defer src="/shared/textlayout.js?v=5"></script>
   <script defer src="/shared/printbits.js?v=5"></script>
   <script defer src="/shared/lineStyle.js?v=5"></script>
   <script defer src="/vendor/bwip-js.min.js"></script>
-  <script defer src="/js/common.js?v=5"></script>
+  <script defer src="/js/common.js?v=6"></script>
   <script defer src="/js/cselect.js?v=5"></script>
-  <script defer src="/js/printdialog.js?v=5"></script>
+  <script defer src="/js/printdialog.js?v=6"></script>
   <script defer src="/js/editor/engine.js?v=6"></script>
-  <script defer src="/js/editor/app.js?v=5"></script>
+  <script defer src="/js/editor/app.js?v=6"></script>
   <script defer src="/js/windowchrome.js?v=1"></script>
   <script type="module" src="/wails/runtime.js"></script>
   <script defer src="/vendor/alpine.min.js"></script>
@@ -84,6 +85,7 @@
         </template>
       </div>
       <button class="btn" @click="openVersions()" :disabled="loading || !!error" title="查看历史版本并回滚">版本</button>
+      <button class="btn btn-icon" @click="exportJson()" :disabled="loading || !!error" title="导出模板 JSON 文件（tsc-标签名称.json）" style="font-family:var(--mono);font-size:12px;font-weight:700">{}</button>
       <button class="btn" @click="exportPdf()" :disabled="exporting || loading || !!error" x-text="exporting ? '导出中…' : '导出 PDF'"></button>
       <button class="btn btn-primary" @click="save()" :disabled="saving || loading || !!error" x-text="saving ? '保存中…' : '保存'"></button>
       <button class="btn btn-success" @click="openPrint()" :disabled="loading || !!error">打印</button>

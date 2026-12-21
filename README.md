@@ -4,7 +4,7 @@
 
 - **移除登录与用户体系**：无登录页、会话 Cookie、用户管理、管理员权限；打开即用。
 - **打印调用宿主机打印机**：应用运行在 Windows 本机，通过 `winspool.drv`（Windows 打印后台处理程序）把 TSPL 原始指令以 `RAW` 数据类型发送到当前电脑已安装的打印机，不再使用 `smbclient` / SMB 共享。
-- **保留原有业务能力**：模板库、Canvas 可视化编辑器（文本 / 条码 / 二维码 / 直线 / 矩形 / 图片）、占位符、数据源（手动表格 / CSV 导入）、模板历史版本与回滚、批量打印、打印记录 / 重试 / 下载 TSPL 载荷、导出带中文字体的矢量 PDF。
+- **保留原有业务能力**：模板库、Canvas 可视化编辑器（文本 / 条码 / 二维码 / 直线 / 矩形 / 图片）、占位符、数据源（手动表格 / CSV 导入）、模板历史版本与回滚、批量打印、打印记录 / 重试 / 下载 TSPL 载荷、导出带中文字体的矢量 PDF、**模板 JSON 导入导出（内嵌图片）**。
 - **单文件桌面程序**：前端静态资源、Noto Sans SC 字体全部内嵌进 exe；数据保存在本机用户配置目录。
 - **无边框窗口**：Wails 窗口启用 `Frameless: true`，各页面通过 `frontend/dist/js/windowchrome.js` 注入自定义标题栏，支持拖拽移动、双击最大化/还原、最小化、最大化/还原与关闭按钮；窗口边缘仍可拖拽缩放。
 - **exe 图标与版本信息**：`build/windows/icon.ico`（多尺寸图标，源图 `build/appicon.png`）、`build/windows/info.json`、`build/windows/wails.exe.manifest` 通过 `wails3 generate syso` 生成 `label-editor_windows_amd64.syso`，`go build` 会自动将其链接进 exe（任务栏、Alt+Tab、资源管理器图标与文件属性均生效）。重新生成：`wails3 task icons`。
@@ -99,7 +99,40 @@ go run .
 
 ---
 
-## 4. PDF 导出
+## 4. 模板 JSON 导入导出
+
+- **导出入口**：模板库卡片「导出 JSON」、编辑器顶栏 `{}` 按钮。
+- **导出文件名**：`tsc-标签名称.json`（自动替换 `/\:*?"<>|` 等非法文件名字符；中文、空格保留）。
+- **导出格式**（version=1）：
+
+```json
+{
+  "format": "tsc-label-template",
+  "version": 1,
+  "exportedAt": "2026-12-21T08:00:00.000Z",
+  "name": "标签名称",
+  "category": "分类",
+  "doc": { "page": { "widthMm": 60, "heightMm": 40, "gapMm": 2, "dpi": 203 }, "objects": [] },
+  "images": {
+    "/uploads/img_xxx.png": { "mime": "image/png", "data": "data:image/png;base64,..." }
+  }
+}
+```
+
+- 导出时会读取模板中图片对象引用的上传图片并以 base64 data URL 内嵌到 `images`，换一台电脑/数据目录导入也不会丢图。
+- **导入入口**：模板库页「导入 JSON」选择 `tsc-*.json`（最大 35MB）→ 浏览器先做一次校验并弹出摘要确认 → 确认后调用 `POST /api/templates/import` 创建一个新模板并直接进入编辑器。
+- **校验规则**（前端 `shared/templateJson.js` 与 Go 后端 `template_import.go` 两端都会校验，服务端为最终权威）：
+  - 必须是合法 JSON 对象，`format` 必须为 `tsc-label-template`，`version` 必须为 `1`，不支持的版本直接拒绝；
+  - `name` 必填（≤100 字符），`category` 可选（≤50 字符）；`doc.page` 宽高 5–1000mm、间隙 0–100mm、DPI 为 100–1200 的整数；
+  - `objects` 最多 1000 个；每个对象必填 `id`（唯一、1–64 位合法字符）、`type`（text/barcode/qr/line/rect/image）、`x`、`y`（-1000–1000）、`w`、`h`（0–2000）；`rotation` 只能是 0/90/180/270；
+  - 按类型校验：文本内容 ≤5000 字符、字号 0.5–300、字重/对齐/行高/换行；条码码制必须为系统支持列表之一、内容 ≤1000；二维码纠错 L/M/Q/H、内容 ≤2000；直线线型 solid/dashed/dotted/dashdot 及线宽/虚线参数；矩形线宽与填充；图片路径必须为 `/uploads/...` 或空、适配方式、阈值 0–255 等；
+  - `images` 最多 50 张，键必须为合法 `/uploads/...` 路径，`mime` 与 data URL 类型必须一致，单张不超过 15MB、总大小不超过 25MB，base64 格式严格检查；服务端还会真正解码图片验证是否有效；
+  - 导入时内嵌图片会重新写入上传目录并分配新文件名，文档中的 `src` 自动改写；如果对象引用了未内嵌的图片路径，仅当该图片在当前本机上传目录已存在时才允许，否则拒绝导入；失败时会清理本次已写入的新图片；
+  - 校验错误会按字段路径逐条列出（如 `doc.objects[2].fontSize：必须在 0.5–300 之间`），最多展示前 8 条。
+
+---
+
+## 5. PDF 导出
 
 - 使用 Go 库 `github.com/go-pdf/fpdf`，嵌入 Noto Sans SC Regular / Bold TTF（自动子集化），页面按 `mm → pt` 精确换算，每条标签一页。
 - 文本为矢量可复制/可搜索；矩形与直线为矢量；条码 / 二维码 / 图片以高分辨率 PNG 嵌入。
@@ -107,7 +140,7 @@ go run .
 
 ---
 
-## 5. 后端结构（Go 单包 main）
+## 6. 后端结构（Go 单包 main）
 
 ```
 ├─ main.go                 Wails v3 应用入口（窗口、AssetServer、生命周期）
@@ -131,6 +164,7 @@ go run .
 │                          Windows 打印机枚举 / 默认打印机 / RAW 打印（winspool.drv）
 ├─ print_queue.go          SQLite 打印任务串行队列、重启恢复、状态更新
 ├─ routes_templates.go     模板 CRUD / 复制 / 历史版本 / 回滚
+├─ template_import.go      模板 JSON 严格校验与导入（内嵌图片解码落盘、src 改写、失败清理）
 ├─ routes_datasources.go   数据源 CRUD / CSV 导入
 ├─ routes_uploads.go       图片上传 / 列表 / 删除 / 访问
 ├─ routes_settings.go      设置读取（含打印机列表）与保存
@@ -138,13 +172,13 @@ go run .
 ├─ pdf.go                  PDF 生成（fpdf + 内嵌中文字体）
 ├─ csv.go                  CSV 解析
 ├─ assets/fonts/           Noto Sans SC Regular/Bold（SIL OFL 1.1，见 LICENSE.txt）；构建时内嵌 .ttf.gz 并在运行时解压
-├─ frontend/dist/          前端静态页面、JS、CSS、vendor（已移除 login.html/login.js/usermenu.js）
+├─ frontend/dist/          前端静态页面、JS、CSS、vendor（已移除 login.html/login.js/usermenu.js）；shared/templateJson.js 为前后端共用 JSON 格式校验
 └─ *_test.go               单元测试与接口端到端测试（模拟打印机）
 ```
 
 ### SQLite 表
 
-- `templates`：模板主表（名称、分类、doc_json、width_mm、height_mm、时间戳）
+- `templates`：模板主表（名称、分类、doc_json、width_mm、height_mm、时间戳）；JSON 导入复用同一张表并生成首条历史快照
 - `template_versions`：保存/恢复产生的历史快照
 - `data_sources`：手动表格 / CSV 数据源（columns_json、rows_json）
 - `print_jobs`：打印任务（模板/数据源快照、份数、标签总数、记录范围、状态、载荷摘要、错误、参数）
@@ -156,7 +190,8 @@ go run .
 ```
 GET  /api/health
 GET  /api/templates?q=&category=           GET  /api/templates/categories
-POST /api/templates                        GET  /api/templates/{id}
+POST /api/templates                        POST /api/templates/import
+GET  /api/templates/{id}
 PUT  /api/templates/{id}                   DELETE /api/templates/{id}
 POST /api/templates/{id}/duplicate
 GET  /api/templates/{id}/versions          POST /api/templates/{id}/versions/{vid}/restore
@@ -172,7 +207,7 @@ POST /api/print-jobs/{id}/retry            POST /api/export/pdf
 
 ---
 
-## 6. 测试
+## 7. 测试
 
 ```powershell
 go test ./...
@@ -185,6 +220,7 @@ go test ./...
 - 全部条码码制编码（Code128 / Code39 / Code93 / EAN-13 / EAN-8 / UPC-A / UPC-E / ITF / ITF-14 / Codabar / QR）；
 - TSPL 生成（原生指令、位图回退、裁剪、旋转、文本模式）；
 - CSV 解析（引号、换行、分隔符、错误处理）；
+- 模板 JSON 解析校验（格式/版本/对象字段/图片 data URL 等错误路径）、导入接口端到端（内嵌图片落盘与 `src` 改写、已存在图片复用、非法图片拒绝、失败清理）；
 - 接口端到端：设置读写、CSV 导入数据源、图片上传、模板 CRUD / 版本 / 回滚、打印任务提交 → 队列发送 → 完成 / 失败、载荷下载、重试、PDF 导出、错误分支。
 
 **测试不会调用真实打印机**：`listSystemPrinters`、`getSystemDefaultPrinter`、`PrintQueue.sender` 在测试中均被替换为桩实现；若误调用真实打印接口测试会直接失败。

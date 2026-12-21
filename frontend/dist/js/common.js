@@ -283,6 +283,81 @@
     };
   };
 
+  /** 单按钮提示弹窗（用于展示 JSON 校验失败详情等） */
+  App.alert = function (title, message, opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop';
+      backdrop.style.zIndex = '400';
+      backdrop.innerHTML =
+        '<div class="modal" role="alertdialog" aria-modal="true" style="max-width:560px">' +
+          '<div class="modal-header"><div class="modal-title"></div></div>' +
+          '<div class="modal-body"><div class="alert-msg"></div></div>' +
+          '<div class="modal-footer">' +
+            '<button class="btn btn-primary" data-act="ok"></button>' +
+          '</div>' +
+        '</div>';
+      backdrop.querySelector('.modal-title').textContent = title || '提示';
+      backdrop.querySelector('.alert-msg').textContent = message || '';
+      const okBtn = backdrop.querySelector('[data-act="ok"]');
+      okBtn.textContent = opts.okText || '知道了';
+      let done = false;
+      function close() {
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey);
+        backdrop.remove();
+        resolve(true);
+      }
+      function onKey(e) {
+        if (e.key === 'Escape' || e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }
+      }
+      backdrop.addEventListener('mousedown', function (e) { if (e.target === backdrop) close(); });
+      okBtn.addEventListener('click', close);
+      document.addEventListener('keydown', onKey, true);
+      document.body.appendChild(backdrop);
+      setTimeout(function () { okBtn.focus(); }, 30);
+    });
+  };
+
+  App.blobToDataURL = function (blob) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onload = function () { resolve(reader.result); };
+      reader.onerror = function () { reject(new Error('读取图片数据失败')); };
+      reader.readAsDataURL(blob);
+    });
+  };
+
+  /** 收集模板文档中引用的图片并内嵌到导出 JSON 的 images 字段 */
+  App.embedTemplateImages = async function (payload) {
+    if (!payload || !payload.doc) return payload;
+    const objects = Array.isArray(payload.doc.objects) ? payload.doc.objects : [];
+    const srcs = Array.from(new Set(objects.filter(function (o) { return o.type === 'image' && o.src; }).map(function (o) { return o.src; })));
+    payload.images = payload.images || {};
+    for (const src of srcs) {
+      const res = await fetch(src, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('读取图片失败：' + String(src).split('/').pop() + '（可能已被删除）');
+      let mime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!/^image\//.test(mime) || mime === 'image/svg+xml') {
+        mime = window.LabelTemplateJson ? LabelTemplateJson.guessImageMime(src) : 'image/png';
+      }
+      if (mime === 'image/jpg') mime = 'image/jpeg';
+      const blob = await res.blob();
+      let dataUrl = await App.blobToDataURL(blob);
+      if (!/^data:image\//.test(dataUrl)) {
+        dataUrl = 'data:' + mime + ';base64,' + (dataUrl.split(',')[1] || '');
+      }
+      payload.images[src] = { mime: mime, data: dataUrl };
+    }
+    return payload;
+  };
+
   App.prompt = function (title, message, opts) {
     opts = opts || {};
     return new Promise(function (resolve) {
