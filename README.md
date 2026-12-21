@@ -5,7 +5,7 @@
 - **移除登录与用户体系**：无登录页、会话 Cookie、用户管理、管理员权限；打开即用。
 - **打印调用宿主机打印机**：应用运行在 Windows 本机，通过 `winspool.drv`（Windows 打印后台处理程序）把 TSPL 原始指令以 `RAW` 数据类型发送到当前电脑已安装的打印机，不再使用 `smbclient` / SMB 共享。
 - **保留原有业务能力**：模板库、Canvas 可视化编辑器（文本 / 条码 / 二维码 / 直线 / 矩形 / 图片）、占位符、数据源（手动表格 / CSV 导入）、模板历史版本与回滚、批量打印、打印记录 / 重试 / 下载 TSPL 载荷、导出带中文字体的矢量 PDF、**模板 JSON 导入导出（内嵌图片）**。
-- **单文件桌面程序**：前端静态资源、Noto Sans SC 字体全部内嵌进 exe；数据保存在本机用户配置目录。
+- **单文件桌面程序**：前端静态资源、Noto Sans SC 字体全部内嵌进 exe；数据默认保存在 exe 同级目录的 `data` 文件夹下。
 - **无边框窗口**：Wails 窗口启用 `Frameless: true`，各页面通过 `frontend/dist/js/windowchrome.js` 注入自定义标题栏，支持拖拽移动、双击最大化/还原、最小化、最大化/还原与关闭按钮；窗口边缘仍可拖拽缩放。
 - **exe 图标与版本信息**：`build/windows/icon.ico`（多尺寸图标，源图 `build/appicon.png`）、`build/windows/info.json`、`build/windows/wails.exe.manifest` 通过 `wails3 generate syso` 生成 `label-editor_windows_amd64.syso`，`go build` 会自动将其链接进 exe（任务栏、Alt+Tab、资源管理器图标与文件属性均生效）。重新生成：`wails3 task icons`。
 
@@ -34,7 +34,7 @@ wails3 task run
 
 - Wails v3 依赖固定为 `github.com/wailsapp/wails/v3 v3.1.0`（见 `go.mod`）。
 - 应用入口 `main.go`：使用 `application.New` 创建 Wails 应用，把 Go 的 `http.Handler` 挂到 `Assets.Handler`，因此前端仍通过同源 `/api/...` 调用后端，无需额外生成 Wails 绑定。
-- 数据目录：默认 `%APPDATA%\label-editor`（`os.UserConfigDir()/label-editor`），包含 `label-editor.db`（SQLite）、`uploads/`、`jobs/`。可用环境变量 `DATA_DIR` 覆盖。
+- 数据目录：默认 `<exe 所在目录>\data`（例如 `bin\label-editor.exe` 对应 `bin\data\`），包含 `label-editor.db`（SQLite）、`uploads/`、`jobs/`。可用环境变量 `DATA_DIR` 覆盖（`go run` 调试时 exe 位于临时目录，建议设置 `DATA_DIR` 指向项目目录）。
 
 ### 调试（带控制台日志）
 

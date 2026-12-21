@@ -16,8 +16,12 @@ func defaultDataDir() string {
 	if v := os.Getenv("DATA_DIR"); v != "" {
 		return v
 	}
-	if dir, err := os.UserConfigDir(); err == nil && dir != "" {
-		return filepath.Join(dir, "label-editor")
+	// 默认放在程序 exe 同级目录的 data 文件夹下，便于整体拷贝/备份。
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		if resolved, err2 := filepath.EvalSymlinks(exe); err2 == nil && resolved != "" {
+			exe = resolved
+		}
+		return filepath.Join(filepath.Dir(exe), "data")
 	}
 	return filepath.Join(".", "data")
 }
