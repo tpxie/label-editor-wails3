@@ -74,6 +74,6 @@ wails3 task build
 
 ## 7. 提交与远程
 
-- 当前默认分支 `main`，远程 `label-editor-walis3` → `https://github.com/tpxie/label-editor-walis3.git`。
+- 当前默认分支 `main`，远程 `label-editor-wails3` → `https://github.com/tpxie/label-editor-wails3.git`。
 - 提交前至少运行 `go test ./... -count=1` 并重新构建 `bin\label-editor.exe`。
 - 不要提交 `bin/`、`data/`、`*.exe`、`*.db*`（见 `.gitignore`）；`.syso` 需要提交以保留图标。
