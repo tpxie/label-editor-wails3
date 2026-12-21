@@ -175,6 +175,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/print-jobs/{id}/payload", s.handlePrintJobPayload)
 	mux.HandleFunc("POST /api/print-jobs/{id}/retry", s.handlePrintJobRetry)
 	mux.HandleFunc("POST /api/export/pdf", s.handleExportPDF)
+	mux.HandleFunc("POST /api/export/image", s.handleExportImage)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "接口不存在"})

@@ -16,6 +16,7 @@ function editorPage() {
     dirty: false,
     saving: false,
     exporting: false,
+    exportingImage: false,
     uploading: false,
     tab: 'props',
 
@@ -292,6 +293,37 @@ function editorPage() {
         App.toast('导出 PDF 失败：' + e.message, 'error');
       } finally {
         this.exporting = false;
+      }
+    },
+
+    async exportImage() {
+      if (this.exportingImage || !engineInstance) return;
+      if (this.dirty) {
+        const ok = await this.save(true);
+        if (!ok) return;
+      }
+      this.exportingImage = true;
+      this.statusText = '正在生成图片…';
+      try {
+        const res = await App.api('POST', '/api/export/image', {
+          templateId: this.templateId,
+          dataSourceId: this.previewDsId ? Number(this.previewDsId) : null,
+          recordRange: this.previewDsId ? String(this.previewIdx + 1) : null,
+          copies: 1,
+          sequenceStart: Number(this.settings.sequenceStart) || 0,
+          scale: 2,
+          keepUnresolved: true
+        }, { response: 'blob' });
+        const base = this.name.trim() || '未命名模板';
+        const filename = 'tsc-' + LabelTemplateJson.sanitizeFilename(base) + '.png';
+        App.downloadBlob(res.blob, filename);
+        this.statusText = '已导出 ' + filename;
+        App.toast(this.previewDsId ? '已导出当前预览记录为图片：' + filename : '已导出图片：' + filename, 'success');
+      } catch (e) {
+        this.statusText = '导出图片失败';
+        App.toast('导出图片失败：' + e.message, 'error', 6000);
+      } finally {
+        this.exportingImage = false;
       }
     },
 

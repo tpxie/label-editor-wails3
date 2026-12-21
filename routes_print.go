@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -463,6 +464,49 @@ func nullableInt64Ptr(v sql.NullInt64) *int64 {
 	}
 	n := v.Int64
 	return &n
+}
+
+func (s *Server) handleExportImage(w http.ResponseWriter, r *http.Request) {
+	body, err := readJSONMap(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	ctx, err := s.resolveJobParams(body)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	keepUnresolved, _ := body["keepUnresolved"].(bool)
+	built, err := buildLabels(&ctx.Doc, ctx.DataSource, ctx.RecordRange, ctx.Copies, ctx.SequenceStart, time.Now(), keepUnresolved)
+	if err != nil {
+		writeError(w, httpErr(http.StatusBadRequest, err.Error()))
+		return
+	}
+	if built.TotalLabels != 1 {
+		writeError(w, httpErr(http.StatusBadRequest, fmt.Sprintf("导出图片仅支持单张标签（当前会生成 %d 张），请将记录范围限定为 1 条、份数设为 1；多张请使用 PDF 导出", built.TotalLabels)))
+		return
+	}
+	pngRes, err := generateLabelImage(s.cfg, ctx.Doc.Page, built.Labels[0], body["scale"])
+	if err != nil {
+		writeError(w, httpErr(http.StatusBadRequest, err.Error()))
+		return
+	}
+	name := ctx.TemplateName
+	if name == "" {
+		name = "标签"
+	}
+	safeName := sanitizeFilename(name)
+	fallback := fmt.Sprintf("tsc-label-%d.png", ctx.TemplateID)
+	utf8Name := url.PathEscape("tsc-" + safeName + ".png")
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fallback, utf8Name))
+	w.Header().Set("Content-Length", strconv.Itoa(len(pngRes.Buffer)))
+	w.Header().Set("X-Image-Width", strconv.Itoa(pngRes.Width))
+	w.Header().Set("X-Image-Height", strconv.Itoa(pngRes.Height))
+	w.Header().Set("X-Image-Dpi", strconv.Itoa(int(math.Round(pngRes.DPI))))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(pngRes.Buffer)
 }
 
 func (s *Server) handleExportPDF(w http.ResponseWriter, r *http.Request) {

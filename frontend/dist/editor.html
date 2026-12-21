@@ -19,7 +19,7 @@
   <script defer src="/js/cselect.js?v=5"></script>
   <script defer src="/js/printdialog.js?v=6"></script>
   <script defer src="/js/editor/engine.js?v=6"></script>
-  <script defer src="/js/editor/app.js?v=6"></script>
+  <script defer src="/js/editor/app.js?v=7"></script>
   <script defer src="/js/windowchrome.js?v=1"></script>
   <script type="module" src="/wails/runtime.js"></script>
   <script defer src="/vendor/alpine.min.js"></script>
@@ -86,7 +86,8 @@
       </div>
       <button class="btn" @click="openVersions()" :disabled="loading || !!error" title="查看历史版本并回滚">版本</button>
       <button class="btn btn-icon" @click="exportJson()" :disabled="loading || !!error" title="导出模板 JSON 文件（tsc-标签名称.json）" style="font-family:var(--mono);font-size:12px;font-weight:700">{}</button>
-      <button class="btn" @click="exportPdf()" :disabled="exporting || loading || !!error" x-text="exporting ? '导出中…' : '导出 PDF'"></button>
+      <button class="btn" @click="exportImage()" :disabled="exportingImage || exporting || loading || !!error" title="导出当前预览标签为 PNG 图片（2× 分辨率，与编辑器预览一致）" x-text="exportingImage ? '图片导出中…' : '导出图片'"></button>
+      <button class="btn" @click="exportPdf()" :disabled="exporting || exportingImage || loading || !!error" x-text="exporting ? '导出中…' : '导出 PDF'"></button>
       <button class="btn btn-primary" @click="save()" :disabled="saving || loading || !!error" x-text="saving ? '保存中…' : '保存'"></button>
       <button class="btn btn-success" @click="openPrint()" :disabled="loading || !!error">打印</button>
     </div>

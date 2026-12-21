@@ -68,6 +68,7 @@ wails3 task build
   - 前端模板库「导入 JSON / 导出 JSON」、编辑器顶栏 `{}`；文件名 `tsc-标签名称.json`，导出内嵌图片 base64；
   - `POST /api/templates/import` 在 `template_import.go`，内嵌图片重新解码落盘、改写 `src`，失败清理新写入文件；
   - JSON 请求体上限 40MB（`server.go`）。
+- 单张 PNG 图片导出：编辑器顶栏「导出图片」调用 `POST /api/export/image`，实现在 `image_export.go`（gg + 内嵌字体，默认 2×，单边 ≤4096px，仅允许 1 张标签；文件名 `tsc-标签名称.png`）；注意 gg 的 `Clip` 遮罩在 `Push/Pop` 后不会恢复，文本裁剪采用独立透明图层而不是 `Clip`。
 - 占位符语法、PDF 导出、TSPL 细节见 `README.md`。
 - 界面/文档相关截图存放在 `docs/screenshots/`；如界面大改请更新截图。
 

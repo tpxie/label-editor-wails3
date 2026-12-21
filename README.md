@@ -27,6 +27,7 @@
 - **数据绑定**：数据源支持手动表格与 CSV 导入；模板支持 `{{字段名}}`、`{{@seq}}`、`{{@date}}`、`{{@time}}` 等占位符。
 - **批量打印**：按数据源、记录范围、份数生成 TSPL 任务；服务端串行队列执行，可在「打印记录」查看状态、失败原因、重试、下载 `.tspl` 载荷。
 - **PDF 导出**：文本/矩形/直线为矢量，中文字体自动子集嵌入；条码/二维码/图片以高分辨率图片嵌入，每条标签一页。
+- **图片导出**：编辑器顶栏「导出图片」导出当前预览的单张标签 PNG（默认 2× DPI，与编辑器预览/热敏打印效果一致）。
 - **JSON 迁移**：导出 `tsc-标签名称.json`，自动内嵌模板引用的图片；导入时严格校验并重新落盘图片。
 - **打印参数**：浓度、速度、默认 DPI、默认份数、文本模式（混合 / 全部位图）、序列号起始值。
 
@@ -202,6 +203,13 @@ POST /api/print
 - 文本为矢量可复制/可搜索；矩形与直线为矢量；条码/二维码/图片以高分辨率 PNG 嵌入。
 - 入口：编辑器「导出 PDF」（当前预览的 1 张）；打印弹窗「导出 PDF」（按所选数据源/范围/份数批量导出）。
 
+### 图片导出（PNG）
+
+- **入口**：编辑器顶栏「导出图片」按钮，导出当前预览记录（含数据绑定结果；有未保存修改会先自动保存）。
+- **文件名**：`tsc-标签名称.png`（非法文件名字符替换规则同 JSON 导出）。
+- **渲染**：Go 服务端使用 `fogleman/gg` + Noto Sans SC 渲染，默认 `scale=2`（如 203 dpi 模板导出 406 dpi，60×40 mm → 959×639 px），单边最大 4096 px；效果与编辑器预览/热敏打印一致：白底黑字、框内裁剪、旋转、条码/二维码、虚线/点划线、图片阈值 + 抖动。
+- **接口**：`POST /api/export/image`，参数同 PDF 导出，额外支持 `scale`（1–4，默认 2）与 `keepUnresolved`（编辑器导出传 `true`）。仅支持单张标签（记录范围 1 条且份数 1），多张请使用 PDF 导出；返回头包含 `X-Image-Width` / `X-Image-Height` / `X-Image-Dpi`。
+
 ---
 
 ## 项目结构
@@ -234,6 +242,7 @@ POST /api/print
 ├─ routes_settings.go      设置读取（含打印机列表）与保存
 ├─ routes_print.go         打印提交 / 任务列表 / 详情 / 载荷下载 / 重试 / PDF 导出
 ├─ pdf.go                  PDF 生成（fpdf + 内嵌中文字体）
+├─ image_export.go         单张标签 PNG 图片导出（gg 画布、2× 分辨率、单边最大 4096 px）
 ├─ csv.go                  CSV 解析
 ├─ assets/fonts/           Noto Sans SC Regular/Bold TTF 与 .ttf.gz（SIL OFL 1.1）
 ├─ build/                  exe 图标、manifest、版本信息
@@ -268,6 +277,7 @@ GET  /api/settings                         PUT  /api/settings
 POST /api/print                            GET  /api/print-jobs?status=&limit=&templateId=
 GET  /api/print-jobs/{id}                  GET  /api/print-jobs/{id}/payload
 POST /api/print-jobs/{id}/retry            POST /api/export/pdf
+POST /api/export/image
 ```
 
 ---
@@ -278,7 +288,7 @@ POST /api/print-jobs/{id}/retry            POST /api/export/pdf
 go test ./...
 ```
 
-测试覆盖：占位符/日期格式化、记录范围与份数、文档规范化、全部条码码制编码、TSPL 生成（原生/位图/裁剪/旋转/文本模式）、CSV 解析、模板 JSON 校验与导入接口、设置读写、图片上传、模板 CRUD/版本/回滚、打印任务提交→队列发送→完成/失败、载荷下载、重试、PDF 导出、错误分支。
+测试覆盖：占位符/日期格式化、记录范围与份数、文档规范化、全部条码码制编码、TSPL 生成（原生/位图/裁剪/旋转/文本模式）、CSV 解析、模板 JSON 校验与导入接口、设置读写、图片上传、模板 CRUD/版本/回滚、打印任务提交→队列发送→完成/失败、载荷下载、重试、PDF 导出、单张 PNG 图片导出（尺寸/DPI 头/多张拒绝/空白条码错误）、错误分支。
 
 > 测试中的打印机枚举、默认打印机、打印发送全部使用桩实现（`PrintQueue.sender` 等）；若误触真实打印接口测试会直接失败。
 
