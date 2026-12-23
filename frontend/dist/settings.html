@@ -6,9 +6,9 @@
   <title>打印设置 · 标签工坊</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/app.css">
-  <script defer src="/js/common.js?v=5"></script>
+  <script defer src="/js/common.js?v=7"></script>
   <script defer src="/js/cselect.js?v=5"></script>
-  <script defer src="/js/pages/settings.js?v=5"></script>
+  <script defer src="/js/pages/settings.js?v=7"></script>
   <script defer src="/js/windowchrome.js?v=1"></script>
   <script type="module" src="/wails/runtime.js"></script>
   <script defer src="/vendor/alpine.min.js"></script>
@@ -183,6 +183,64 @@
         </section>
       </div>
     </div>
+
+    <section class="card settings-card" style="margin-top:18px" x-show="!loading && loaded">
+      <h3>🔌 MCP 接口 <span class="badge badge-purple" style="margin-left:4px">Streamable HTTP</span></h3>
+      <div class="card-desc">
+        将标签工坊作为 MCP 服务器接入 AI 助手（OpenCode / Claude Desktop / Cursor 等），让 AI 直接创建与修改标签模板、管理数据源、渲染预览、提交打印任务。
+        桌面版会在本机启动独立的 MCP HTTP 服务（默认 127.0.0.1:3000，可用环境变量 <code>MCP_LISTEN</code> 调整）。
+      </div>
+      <div x-show="mcpLoading && !mcpConfig" class="muted small" style="padding:10px 0">正在加载 MCP 配置…</div>
+      <div class="form-stack" x-show="mcpConfig">
+        <div class="warn-banner" x-show="mcpConfig && mcpConfig.listenError" style="margin:0">
+          MCP 监听服务启动失败：<span x-text="mcpConfig ? mcpConfig.listenError : ''"></span>。请检查端口 3000 是否被占用或调整环境变量 <code>MCP_LISTEN</code> 后重启应用。
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" :checked="mcpConfig && mcpConfig.enabled" @change="updateMcpEnabled($event.target.checked)">
+          <span>启用 MCP 接口（关闭后所有 MCP 请求返回 403）</span>
+          <span class="badge" :class="mcpConfig && mcpConfig.enabled ? 'badge-green' : ''" x-text="mcpConfig && mcpConfig.enabled ? '已启用' : '已关闭'"></span>
+        </label>
+        <div class="field">
+          <label class="field-label">MCP 服务地址</label>
+          <div class="mcp-kv">
+            <input class="input" type="text" readonly :value="mcpEndpointUrl()" @focus="$event.target.select()">
+            <button class="btn btn-sm" type="button" @click="copyMcpText(mcpEndpointUrl(), 'MCP 地址')">复制</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">访问令牌（请求头 Authorization: Bearer 令牌）</label>
+          <div class="mcp-kv">
+            <input class="input mcp-token" :type="mcpShowToken ? 'text' : 'password'" readonly :value="mcpConfig ? mcpConfig.token : ''" @focus="$event.target.select()">
+            <button class="btn btn-sm" type="button" @click="mcpShowToken = !mcpShowToken" x-text="mcpShowToken ? '隐藏' : '显示'"></button>
+            <button class="btn btn-sm" type="button" @click="copyMcpText(mcpConfig ? mcpConfig.token : '', 'MCP 令牌')">复制</button>
+          </div>
+          <div class="field-hint" x-show="mcpConfig && mcpConfig.tokenSource === 'env'">令牌来自环境变量 <code>MCP_API_KEY</code>，页面不可轮换；修改环境变量并重启应用后生效。</div>
+          <div class="field-hint" x-show="!mcpConfig || mcpConfig.tokenSource !== 'env'">令牌保存在本机 SQLite 数据库的 <code>settings</code> 表中。请妥善保管，不要泄露给无关人员。</div>
+        </div>
+        <div class="flex gap-8 items-center" style="flex-wrap:wrap">
+          <button class="btn btn-sm" type="button" @click="loadMcpConfig()" :disabled="mcpLoading">刷新</button>
+          <button class="btn btn-sm btn-danger" type="button" @click="regenerateMcpToken()" :disabled="mcpLoading || (mcpConfig && mcpConfig.tokenSource === 'env')" title="使旧令牌立即失效并生成新令牌">重新生成令牌</button>
+          <span class="muted small" x-text="mcpConfig && mcpConfig.enabled ? '● 当前已启用' : '○ 当前已关闭'"></span>
+        </div>
+        <div class="field">
+          <label class="field-label">客户端配置示例（JSON）</label>
+          <div class="mcp-kv" style="align-items:stretch">
+            <textarea class="textarea mono" rows="7" readonly style="font-size:11.5px;min-height:118px" :value="mcpClientExample()" @focus="$event.target.select()"></textarea>
+            <button class="btn btn-sm" type="button" @click="copyMcpText(mcpClientExample(), '客户端配置')">复制</button>
+          </div>
+          <div class="field-hint">不同客户端字段名略有差异（如 VS Code 使用 <code>servers</code>）；核心是 URL 指向上方地址、请求头带上 <code>Authorization: Bearer 令牌</code>。详见 README「MCP 接口」章节。</div>
+        </div>
+        <div class="field">
+          <label class="field-label">已开放的工具（<span x-text="mcpConfig && mcpConfig.tools ? mcpConfig.tools.length : 0"></span> 个）</label>
+          <div class="mcp-tools">
+            <template x-for="t in (mcpConfig && mcpConfig.tools) || []" :key="t">
+              <span class="mcp-tool" x-text="t"></span>
+            </template>
+          </div>
+          <div class="field-hint">包含模板 CRUD / 历史版本、JSON 导入导出、数据源与 CSV、图片上传、标签 PNG 预览渲染、打印任务提交与日志查询等。</div>
+        </div>
+      </div>
+    </section>
   </main>
 </body>
 </html>

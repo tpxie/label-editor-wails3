@@ -848,3 +848,21 @@ body.editor-body .ed-root { height: 100%; }
   max-height: 55vh;
   overflow-y: auto;
 }
+
+/* ============ MCP 卡片 ============ */
+.badge-purple { background: #f3e8ff; color: #7e22ce; }
+.mcp-kv { display: flex; align-items: center; gap: 6px; }
+.mcp-kv .input { flex: 1; min-width: 0; }
+.mcp-kv .textarea { flex: 1; min-width: 0; resize: vertical; }
+.mcp-token { font-family: var(--mono); font-size: 12px; letter-spacing: 0.2px; }
+.mcp-tools { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.mcp-tool {
+  font-family: var(--mono);
+  font-size: 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 6px;
+  color: var(--text-2);
+  white-space: nowrap;
+}

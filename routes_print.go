@@ -235,21 +235,14 @@ func (s *Server) saveNewJob(meta jobMeta, payload []byte, summary string, totalL
 	return getJobRow(s.db, id)
 }
 
-func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
-	body, err := readJSONMap(r)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
+func (s *Server) createPrintJob(body map[string]any) (map[string]any, error) {
 	ctx, err := s.resolveJobParams(body)
 	if err != nil {
-		writeError(w, err)
-		return
+		return nil, err
 	}
 	payload, err := generatePrintPayload(s.cfg, &ctx.Doc, ctx.DataSource, ctx.RecordRange, ctx.Copies, ctx.SequenceStart, ctx.Settings)
 	if err != nil {
-		writeError(w, httpErr(http.StatusBadRequest, err.Error()))
-		return
+		return nil, httpErr(http.StatusBadRequest, err.Error())
 	}
 	paramsJSON := map[string]any{
 		"templateId":    ctx.TemplateID,
@@ -271,19 +264,29 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 		ParamsJSON:     paramsJSON,
 	}, payload.Buffer, payload.Summary, payload.TotalLabels)
 	if err != nil {
+		return nil, err
+	}
+	s.queue.Enqueue(row.ID)
+	return formatJob(s, row), nil
+}
+
+func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
+	body, err := readJSONMap(r)
+	if err != nil {
 		writeError(w, err)
 		return
 	}
-	s.queue.Enqueue(row.ID)
-	writeJSON(w, http.StatusCreated, formatJob(s, row))
+	job, err := s.createPrintJob(body)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, job)
 }
 
-func (s *Server) handlePrintJobsList(w http.ResponseWriter, r *http.Request) {
-	limit := 100
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil {
-			limit = n
-		}
+func (s *Server) listPrintJobs(limit int, status string, templateID *int64) ([]map[string]any, error) {
+	if limit <= 0 {
+		limit = 100
 	}
 	if limit < 1 {
 		limit = 1
@@ -291,18 +294,16 @@ func (s *Server) handlePrintJobsList(w http.ResponseWriter, r *http.Request) {
 	if limit > 500 {
 		limit = 500
 	}
-	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	status = strings.TrimSpace(status)
 	var where []string
 	var args []any
 	if status != "" {
 		where = append(where, "status = ?")
 		args = append(args, status)
 	}
-	if tid := strings.TrimSpace(r.URL.Query().Get("templateId")); tid != "" {
-		if id, err := strconv.ParseInt(tid, 10, 64); err == nil {
-			where = append(where, "template_id = ?")
-			args = append(args, id)
-		}
+	if templateID != nil {
+		where = append(where, "template_id = ?")
+		args = append(args, *templateID)
 	}
 	sqlStr := jobSelectColumns
 	if len(where) > 0 {
@@ -312,8 +313,7 @@ func (s *Server) handlePrintJobsList(w http.ResponseWriter, r *http.Request) {
 	args = append(args, limit)
 	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
-		writeError(w, err)
-		return
+		return nil, err
 	}
 	defer rows.Close()
 	out := []map[string]any{}
@@ -323,6 +323,28 @@ func (s *Server) handlePrintJobsList(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		out = append(out, formatJob(s, row))
+	}
+	return out, nil
+}
+
+func (s *Server) handlePrintJobsList(w http.ResponseWriter, r *http.Request) {
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			limit = n
+		}
+	}
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	var templateID *int64
+	if tid := strings.TrimSpace(r.URL.Query().Get("templateId")); tid != "" {
+		if id, err := strconv.ParseInt(tid, 10, 64); err == nil {
+			templateID = &id
+		}
+	}
+	out, err := s.listPrintJobs(limit, status, templateID)
+	if err != nil {
+		writeError(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -376,32 +398,23 @@ func (s *Server) handlePrintJobPayload(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *Server) handlePrintJobRetry(w http.ResponseWriter, r *http.Request) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		writeError(w, err)
-		return
-	}
+func (s *Server) retryPrintJob(id int64) (map[string]any, error) {
 	old, err := s.mustJobRow(id)
 	if err != nil {
-		writeError(w, err)
-		return
+		return nil, err
 	}
 	if old.Status == "queued" || old.Status == "sent" {
-		writeError(w, httpErr(http.StatusConflict, "该任务正在处理中，无法重试"))
-		return
+		return nil, httpErr(http.StatusConflict, "该任务正在处理中，无法重试")
 	}
 	var params map[string]any
 	if old.ParamsJSON.Valid && old.ParamsJSON.String != "" {
 		_ = json.Unmarshal([]byte(old.ParamsJSON.String), &params)
 	}
 	if params == nil {
-		writeError(w, httpErr(http.StatusBadRequest, "该任务缺少原始参数，无法重试"))
-		return
+		return nil, httpErr(http.StatusBadRequest, "该任务缺少原始参数，无法重试")
 	}
 	if _, ok := toPositiveID(params["templateId"]); !ok {
-		writeError(w, httpErr(http.StatusBadRequest, "该任务缺少原始参数，无法重试"))
-		return
+		return nil, httpErr(http.StatusBadRequest, "该任务缺少原始参数，无法重试")
 	}
 	var recordRange any
 	if old.RecordRangeJSON != "" {
@@ -411,8 +424,7 @@ func (s *Server) handlePrintJobRetry(w http.ResponseWriter, r *http.Request) {
 	if _, statErr := os.Stat(oldFile); statErr == nil {
 		bytesData, err := os.ReadFile(oldFile)
 		if err != nil {
-			writeError(w, err)
-			return
+			return nil, err
 		}
 		row, err := s.saveNewJob(jobMeta{
 			TemplateID:     old.TemplateID.Int64,
@@ -424,22 +436,18 @@ func (s *Server) handlePrintJobRetry(w http.ResponseWriter, r *http.Request) {
 			ParamsJSON:     params,
 		}, bytesData, old.PayloadSummary, old.TotalLabels)
 		if err != nil {
-			writeError(w, err)
-			return
+			return nil, err
 		}
 		s.queue.Enqueue(row.ID)
-		writeJSON(w, http.StatusCreated, formatJob(s, row))
-		return
+		return formatJob(s, row), nil
 	}
 	ctx, err := s.resolveJobParams(params)
 	if err != nil {
-		writeError(w, err)
-		return
+		return nil, err
 	}
 	payload, err := generatePrintPayload(s.cfg, &ctx.Doc, ctx.DataSource, ctx.RecordRange, ctx.Copies, ctx.SequenceStart, ctx.Settings)
 	if err != nil {
-		writeError(w, httpErr(http.StatusBadRequest, err.Error()))
-		return
+		return nil, httpErr(http.StatusBadRequest, err.Error())
 	}
 	row, err := s.saveNewJob(jobMeta{
 		TemplateID:     ctx.TemplateID,
@@ -451,11 +459,24 @@ func (s *Server) handlePrintJobRetry(w http.ResponseWriter, r *http.Request) {
 		ParamsJSON:     params,
 	}, payload.Buffer, payload.Summary, payload.TotalLabels)
 	if err != nil {
+		return nil, err
+	}
+	s.queue.Enqueue(row.ID)
+	return formatJob(s, row), nil
+}
+
+func (s *Server) handlePrintJobRetry(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
 		writeError(w, err)
 		return
 	}
-	s.queue.Enqueue(row.ID)
-	writeJSON(w, http.StatusCreated, formatJob(s, row))
+	job, err := s.retryPrintJob(id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, job)
 }
 
 func nullableInt64Ptr(v sql.NullInt64) *int64 {

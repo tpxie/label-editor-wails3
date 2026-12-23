@@ -25,6 +25,10 @@ function settingsPage() {
     defaultPrinter: '',
     printersError: '',
 
+    mcpConfig: null,
+    mcpLoading: false,
+    mcpShowToken: false,
+
     form: {
       printerName: '',
       density: 8,
@@ -37,6 +41,7 @@ function settingsPage() {
 
     init() {
       this.load();
+      this.loadMcpConfig();
     },
 
     printerOptions() {
@@ -99,6 +104,70 @@ function settingsPage() {
       } finally {
         this.saving = false;
       }
+    },
+
+    // ===== MCP 接口配置 =====
+    async loadMcpConfig() {
+      this.mcpLoading = true;
+      try {
+        this.mcpConfig = await App.api('GET', '/api/mcp/config');
+      } catch (e) {
+        App.toast('加载 MCP 配置失败：' + e.message, 'error');
+      } finally {
+        this.mcpLoading = false;
+      }
+    },
+
+    mcpEndpointUrl() {
+      if (this.mcpConfig && this.mcpConfig.endpointUrl) return this.mcpConfig.endpointUrl;
+      const base = (location.origin && location.origin !== 'null' && !/wails\.localhost/.test(location.origin))
+        ? location.origin
+        : 'http://127.0.0.1:3000';
+      return base + ((this.mcpConfig && this.mcpConfig.endpointPath) || '/mcp');
+    },
+
+    mcpClientExample() {
+      const token = (this.mcpConfig && this.mcpConfig.token) || '<MCP_TOKEN>';
+      return JSON.stringify({
+        mcpServers: {
+          'label-editor': {
+            type: 'http',
+            url: this.mcpEndpointUrl(),
+            headers: { Authorization: 'Bearer ' + token }
+          }
+        }
+      }, null, 2);
+    },
+
+    async updateMcpEnabled(enabled) {
+      this.mcpConfig = Object.assign({}, this.mcpConfig || {}, { enabled: enabled });
+      try {
+        this.mcpConfig = await App.api('PUT', '/api/mcp/config', { enabled: enabled });
+        App.toast(enabled ? 'MCP 接口已启用' : 'MCP 接口已关闭', 'success');
+      } catch (e) {
+        App.toast('保存 MCP 状态失败：' + e.message, 'error');
+        this.loadMcpConfig();
+      }
+    },
+
+    async regenerateMcpToken() {
+      const ok = await App.confirm('重新生成 MCP 令牌', '生成新令牌后，原来使用旧令牌的 MCP 客户端将立即无法连接，需要更新令牌。确认继续？', {
+        okText: '生成新令牌', danger: true
+      });
+      if (!ok) return;
+      try {
+        this.mcpConfig = await App.api('PUT', '/api/mcp/config', { regenerateToken: true });
+        this.mcpShowToken = true;
+        App.toast('MCP 令牌已重新生成，旧令牌已失效', 'success');
+      } catch (e) {
+        App.toast('生成失败：' + e.message, 'error');
+      }
+    },
+
+    async copyMcpText(text, label) {
+      const ok = await App.copyText(text);
+      if (ok) App.toast(label + '已复制', 'success');
+      else App.toast('复制失败，请手动选中复制', 'warn');
     }
   };
 }

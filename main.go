@@ -17,6 +17,9 @@ func main() {
 		log.Fatalf("初始化服务失败: %v", err)
 	}
 	srv.Start()
+	if err := srv.StartMCP(""); err != nil {
+		log.Printf("MCP 服务启动失败（端口可能被占用）: %v", err)
+	}
 
 	app := application.New(application.Options{
 		Name:        "label-editor",

@@ -442,16 +442,11 @@ func parseTemplateImport(data any) (ParsedTemplateImport, error) {
 	}, nil
 }
 
-func (s *Server) handleTemplateImport(w http.ResponseWriter, r *http.Request) {
-	body, err := readJSONMap(r)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
+// importTemplatePayload 校验并导入模板 JSON：内嵌图片重新落盘、改写 src，失败时清理已写入的新图片。
+func (s *Server) importTemplatePayload(body map[string]any) (*templateRow, error) {
 	parsed, err := parseTemplateImport(body)
 	if err != nil {
-		writeError(w, httpErr(http.StatusBadRequest, "JSON 校验失败："+err.Error()))
-		return
+		return nil, httpErr(http.StatusBadRequest, "JSON 校验失败："+err.Error())
 	}
 
 	referenced := []string{}
@@ -479,24 +474,20 @@ func (s *Server) handleTemplateImport(w http.ResponseWriter, r *http.Request) {
 			buf, decErr := base64.StdEncoding.DecodeString(img.Base64)
 			if decErr != nil {
 				cleanup()
-				writeError(w, httpErr(http.StatusBadRequest, "内嵌图片数据无效："+src))
-				return
+				return nil, httpErr(http.StatusBadRequest, "内嵌图片数据无效："+src)
 			}
 			if len(buf) == 0 {
 				cleanup()
-				writeError(w, httpErr(http.StatusBadRequest, "内嵌图片数据为空："+src))
-				return
+				return nil, httpErr(http.StatusBadRequest, "内嵌图片数据为空："+src)
 			}
 			if len(buf) > importMaxImageBytes {
 				cleanup()
-				writeError(w, httpErr(http.StatusBadRequest, "内嵌图片超过 15MB 限制："+src))
-				return
+				return nil, httpErr(http.StatusBadRequest, "内嵌图片超过 15MB 限制："+src)
 			}
 			cfg, _, decodeErr := image.DecodeConfig(bytes.NewReader(buf))
 			if decodeErr != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 				cleanup()
-				writeError(w, httpErr(http.StatusBadRequest, "内嵌图片无法解码，不是有效的图片文件："+src))
-				return
+				return nil, httpErr(http.StatusBadRequest, "内嵌图片无法解码，不是有效的图片文件："+src)
 			}
 			ext := importMimeExt[img.Mime]
 			if ext == "" {
@@ -507,8 +498,7 @@ func (s *Server) handleTemplateImport(w http.ResponseWriter, r *http.Request) {
 			fileName := "img_" + strconv.FormatInt(time.Now().UnixMilli(), 36) + "_" + hex.EncodeToString(randBytes) + ext
 			if err := os.WriteFile(filepath.Join(s.cfg.UploadDir, fileName), buf, 0o644); err != nil {
 				cleanup()
-				writeError(w, err)
-				return
+				return nil, err
 			}
 			savedFiles = append(savedFiles, fileName)
 			srcMap[src] = "/uploads/" + fileName
@@ -517,8 +507,7 @@ func (s *Server) handleTemplateImport(w http.ResponseWriter, r *http.Request) {
 			full := filepath.Join(s.cfg.UploadDir, base)
 			if info, statErr := os.Stat(full); statErr != nil || info.IsDir() {
 				cleanup()
-				writeError(w, httpErr(http.StatusBadRequest, fmt.Sprintf("图片 %s 在当前服务器不存在，且 JSON 中未内嵌对应图片数据", src)))
-				return
+				return nil, httpErr(http.StatusBadRequest, fmt.Sprintf("图片 %s 在当前服务器不存在，且 JSON 中未内嵌对应图片数据", src))
 			}
 			srcMap[src] = "/uploads/" + base
 		}
@@ -539,19 +528,30 @@ func (s *Server) handleTemplateImport(w http.ResponseWriter, r *http.Request) {
 		parsed.Name, parsed.Category, jsonString(parsed.Doc), toFloat(parsed.Doc.Page["widthMm"]), toFloat(parsed.Doc.Page["heightMm"]), now, now)
 	if err != nil {
 		cleanup()
-		writeError(w, err)
-		return
+		return nil, err
 	}
 	id, _ := res.LastInsertId()
 	if err := s.insertTemplateVersion(id, parsed.Doc); err != nil {
 		cleanup()
 		_, _ = s.db.Exec("DELETE FROM templates WHERE id = ?", id)
-		writeError(w, err)
-		return
+		return nil, err
 	}
 	row, err := s.getTemplateRow(id)
 	if err != nil {
 		cleanup()
+		return nil, err
+	}
+	return row, nil
+}
+
+func (s *Server) handleTemplateImport(w http.ResponseWriter, r *http.Request) {
+	body, err := readJSONMap(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	row, err := s.importTemplatePayload(body)
+	if err != nil {
 		writeError(w, err)
 		return
 	}

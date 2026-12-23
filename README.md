@@ -28,6 +28,7 @@
 - **批量打印**：按数据源、记录范围、份数生成 TSPL 任务；服务端串行队列执行，可在「打印记录」查看状态、失败原因、重试、下载 `.tspl` 载荷。
 - **PDF 导出**：文本/矩形/直线为矢量，中文字体自动子集嵌入；条码/二维码/图片以高分辨率图片嵌入，每条标签一页。
 - **图片导出**：编辑器顶栏「导出图片」导出当前预览的单张标签 PNG（默认 2× DPI，与编辑器预览/热敏打印效果一致）。
+- **MCP 接口**：内置本机 Streamable HTTP MCP 服务器（默认 `http://127.0.0.1:3000/mcp`，Bearer 令牌认证），提供 22 个 AI 工具：模板 CRUD / 历史版本、JSON 导入导出、数据源与 CSV、图片上传、PNG 预览渲染、打印任务提交 / 查询 / 重试。
 - **JSON 迁移**：导出 `tsc-标签名称.json`，自动内嵌模板引用的图片；导入时严格校验并重新落盘图片。
 - **打印参数**：浓度、速度、默认 DPI、默认份数、文本模式（混合 / 全部位图）、序列号起始值。
 
@@ -74,6 +75,14 @@ bin\
 ```
 
 > 备份或迁移只需复制整个 `data\` 目录。`data\` 与 `bin\` 已加入 `.gitignore`。
+
+### MCP 相关环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `MCP_LISTEN` | `127.0.0.1:3000` | 外部 MCP 服务监听地址（仅暴露 `/mcp`）；如需局域网访问可设为 `0.0.0.0:3000`（注意防火墙与令牌安全） |
+| `MCP_API_KEY` | 自动生成并保存在 `data\label-editor.db` | MCP 接口 Bearer 访问令牌；设置后优先于设置页生成的令牌，且不能在设置页轮换（需修改环境变量并重启应用） |
+| `MCP_PUBLIC_URL` | 按监听地址推导 | 设置页展示/客户端示例中使用的 MCP 地址（如反向代理或局域网 IP 场景，可填 `http://192.168.1.10:3000/mcp`） |
 
 ---
 
@@ -197,6 +206,63 @@ POST /api/print
 
 ---
 
+## MCP 接口（AI 助手集成）
+
+系统内置一个 **MCP（Model Context Protocol）Streamable HTTP 无状态服务器**，AI 助手 / Agent 可以直接读取与编辑标签模板、管理数据源与图片、渲染标签 PNG 预览，以及提交 TSPL 打印任务。
+
+### 连接方式
+
+- **传输**：Streamable HTTP（无状态，仅支持 `POST`），默认监听独立的本机端口 `http://127.0.0.1:3000/mcp`（仅暴露 `/mcp`，不暴露 `/api/*` 与本机设置配置）。
+- **监听地址**：默认 `127.0.0.1:3000`，可用环境变量 `MCP_LISTEN` 修改（如 `0.0.0.0:3000` 允许局域网客户端访问）；端口被占用时服务启动失败，设置页 MCP 卡片会显示错误提示。
+- **认证**：请求头 `Authorization: Bearer <MCP 令牌>`；令牌不对或缺失返回 `401`；接口关闭时所有 `/mcp` 请求返回 `403`。
+- **令牌管理**：在「打印设置 → 🔌 MCP 接口」可查看/复制服务地址与令牌、启用或关闭接口、重新生成令牌（旧令牌立即失效）、复制客户端配置示例。首次启动自动生成令牌并保存在本机 SQLite `settings` 表（`mcpToken` / `mcpEnabled`）。
+- 也可通过环境变量 `MCP_API_KEY` 指定令牌（优先级高于页面生成，适合固定部署）；使用环境变量时页面不可轮换，修改后需重启应用。
+- 客户端配置示例（设置页可一键复制；不同客户端字段名略有差异，如 VS Code 使用 `servers`，OpenCode 使用 `mcp` 配置段，请按客户端文档调整）：
+
+```json
+{
+  "mcpServers": {
+    "label-editor": {
+      "type": "http",
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": { "Authorization": "Bearer <MCP 令牌>" }
+    }
+  }
+}
+```
+
+### 可用工具（22 个）
+
+| 类别 | 工具 |
+|---|---|
+| 指南 | `get_guide`（首次使用先调用：文档结构、对象字段、占位符语法、推荐流程） |
+| 模板 | `list_templates`、`get_template`、`create_template`、`update_template`、`delete_template`、`duplicate_template`、`list_template_versions`、`restore_template_version` |
+| JSON 导入导出 | `export_template_json`（返回 `tsc-标签名称.json` 与 JSON 对象）、`import_template_json`（严格校验并导入） |
+| 数据源 | `list_data_sources`、`get_data_source`、`save_data_source`、`import_csv_data_source`、`delete_data_source` |
+| 图片 | `list_uploads`、`upload_image`（base64，支持 PNG/JPEG/GIF/BMP/WEBP，≤15MB） |
+| 渲染 | `render_label_image`（单张标签 PNG 预览，默认 2 倍分辨率，直接返回图片内容） |
+| 打印 | `print_label`（提交打印任务）、`list_print_jobs`、`retry_print_job` |
+
+- 所有 `doc` 与编辑器文档结构一致，`create_template` / `update_template` / `import_template_json` 均执行严格校验；`render_label_image` 只支持单张标签（`recordRange` 限定为 1 条且份数为 1）。
+- `print_label` 会真实提交到本机打印机队列，AI 客户端请确认文案后再调用；打印任务状态 `done` 仅表示已成功提交到 Windows 打印队列。
+
+### 手动验证
+
+```bash
+curl -s http://127.0.0.1:3000/mcp \
+  -H "Authorization: Bearer <MCP 令牌>" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"1.0"}}}'
+```
+
+### 安全说明
+
+- MCP 令牌等同于可操作全部模板 / 数据源 / 打印能力的服务账号，请仅在可信环境使用，不要提交到代码库；泄露后请立即在设置页重新生成或关闭 MCP 接口。
+- 本应用无登录体系，`/api/mcp/config` 仅通过 Wails 应用内部页面访问；外部独立监听的 MCP 服务只暴露 `/mcp`。默认仅绑定 `127.0.0.1`；若绑定 `0.0.0.0`，请自行配置防火墙和可信网络。
+
+---
+
 ## PDF 导出
 
 - 使用 `github.com/go-pdf/fpdf`，嵌入 Noto Sans SC Regular / Bold（自动字体内嵌），`mm → pt` 精确换算，每条标签一页。
@@ -241,6 +307,10 @@ POST /api/print
 ├─ routes_uploads.go       图片上传 / 列表 / 删除 / 访问
 ├─ routes_settings.go      设置读取（含打印机列表）与保存
 ├─ routes_print.go         打印提交 / 任务列表 / 详情 / 载荷下载 / 重试 / PDF 导出
+├─ mcp_guide.go            MCP 使用指南（get_guide 返回内容）
+├─ mcp_config.go           MCP 开关与访问令牌管理（settings 表 / MCP_API_KEY）
+├─ mcp_http.go             /mcp Streamable HTTP JSON-RPC 入口（Bearer 认证、无状态）
+├─ mcp_tools.go            22 个 MCP 工具定义、JSON Schema 与处理器
 ├─ pdf.go                  PDF 生成（fpdf + 内嵌中文字体）
 ├─ image_export.go         单张标签 PNG 图片导出（gg 画布、2× 分辨率、单边最大 4096 px）
 ├─ csv.go                  CSV 解析
@@ -274,6 +344,8 @@ POST /api/datasources/import-csv           GET/PUT/DELETE /api/datasources/{id}
 GET  /api/uploads                          POST /api/uploads
 DELETE /api/uploads/{name}                 GET  /uploads/{name}
 GET  /api/settings                         PUT  /api/settings
+GET  /api/mcp/config                       PUT  /api/mcp/config
+POST /mcp                                   （Streamable HTTP MCP，Bearer 令牌；独立监听 MCP_LISTEN）
 POST /api/print                            GET  /api/print-jobs?status=&limit=&templateId=
 GET  /api/print-jobs/{id}                  GET  /api/print-jobs/{id}/payload
 POST /api/print-jobs/{id}/retry            POST /api/export/pdf
@@ -288,7 +360,7 @@ POST /api/export/image
 go test ./...
 ```
 
-测试覆盖：占位符/日期格式化、记录范围与份数、文档规范化、全部条码码制编码、TSPL 生成（原生/位图/裁剪/旋转/文本模式）、CSV 解析、模板 JSON 校验与导入接口、设置读写、图片上传、模板 CRUD/版本/回滚、打印任务提交→队列发送→完成/失败、载荷下载、重试、PDF 导出、单张 PNG 图片导出（尺寸/DPI 头/多张拒绝/空白条码错误）、错误分支。
+测试覆盖：占位符/日期格式化、记录范围与份数、文档规范化、全部条码码制编码、TSPL 生成（原生/位图/裁剪/旋转/文本模式）、CSV 解析、模板 JSON 校验与导入接口、设置读写、图片上传、模板 CRUD/版本/回滚、打印任务提交→队列发送→完成/失败、载荷下载、重试、PDF 导出、单张 PNG 图片导出（尺寸/DPI 头/多张拒绝/空白条码错误）、MCP 配置/令牌/开关/协议（initialize / tools/list / tools/call / 通知 / 错误码）、22 个 MCP 工具端到端与独立监听端口访问、错误分支。
 
 > 测试中的打印机枚举、默认打印机、打印发送全部使用桩实现（`PrintQueue.sender` 等）；若误触真实打印接口测试会直接失败。
 

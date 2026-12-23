@@ -69,6 +69,11 @@ wails3 task build
   - `POST /api/templates/import` 在 `template_import.go`，内嵌图片重新解码落盘、改写 `src`，失败清理新写入文件；
   - JSON 请求体上限 40MB（`server.go`）。
 - 单张 PNG 图片导出：编辑器顶栏「导出图片」调用 `POST /api/export/image`，实现在 `image_export.go`（gg + 内嵌字体，默认 2×，单边 ≤4096px，仅允许 1 张标签；文件名 `tsc-标签名称.png`）；注意 gg 的 `Clip` 遮罩在 `Push/Pop` 后不会恢复，文本裁剪采用独立透明图层而不是 `Clip`。
+- MCP 接口（与参考项目功能对齐）：
+  - `POST /mcp` Streamable HTTP 无状态 JSON-RPC 2.0：支持 `initialize` / `notifications/*`（202 空响应）/ `ping` / `tools/list` / `tools/call`；工具错误以 `result.isError=true + "错误：..."` 返回；22 个工具定义与 `src/mcp/tools.js` 对齐（`mcp_tools.go`）。
+  - 认证与开关：`/mcp` 先检查启用状态（关闭 403），再校验 `Authorization: Bearer` 令牌（失败 401 + `WWW-Authenticate`），非 POST 返回 405；令牌保存在 `settings` 表的 `mcpToken`，`MCP_API_KEY` 环境变量优先且禁止页面轮换；开关 `mcpEnabled` 默认开启。
+  - 独立监听：Wails 桌面版在 `main.go` 调用 `srv.StartMCP("")`，默认监听 `127.0.0.1:3000`（`MCP_LISTEN` 可改），只暴露 `/mcp`；配置管理接口 `GET/PUT /api/mcp/config` 仅挂在 Wails 内部 AssetServer，不暴露到 MCP 监听端口。设置页地址使用接口返回的 `endpointUrl`（勿写死 `location.origin`，Wails 内为 `wails.localhost`）。
+  - 测试必须继续使用模拟打印机；`mcp_test.go` 覆盖协议、认证、工具端到端与外部监听，禁止在测试中触发真实 `print_label` 出纸。
 - 占位符语法、PDF 导出、TSPL 细节见 `README.md`。
 - 界面/文档相关截图存放在 `docs/screenshots/`；如界面大改请更新截图。
 

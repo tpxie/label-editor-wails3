@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -16,10 +18,14 @@ import (
 )
 
 type Server struct {
-	cfg      *Config
-	db       *sql.DB
-	settings *SettingsService
-	queue    *PrintQueue
+	cfg             *Config
+	db              *sql.DB
+	settings        *SettingsService
+	queue           *PrintQueue
+	mcp             *McpConfigService
+	mcpHTTP         *http.Server
+	mcpListenAddr   string
+	mcpListenErrMsg string
 }
 
 func NewServer(cfg *Config) (*Server, error) {
@@ -28,11 +34,17 @@ func NewServer(cfg *Config) (*Server, error) {
 		return nil, fmt.Errorf("打开数据库失败：%w", err)
 	}
 	settings := NewSettingsService(db)
+	mcpCfg := NewMcpConfigService(db)
+	if _, err := mcpCfg.ensureToken(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("初始化 MCP 访问令牌失败：%w", err)
+	}
 	s := &Server{
 		cfg:      cfg,
 		db:       db,
 		settings: settings,
 		queue:    NewPrintQueue(cfg, db, settings),
+		mcp:      mcpCfg,
 	}
 	return s, nil
 }
@@ -41,9 +53,62 @@ func (s *Server) Start() {
 	s.queue.Start()
 }
 
+// StartMCP 启动供外部 AI 客户端/本机进程访问的 Streamable HTTP MCP 服务（仅暴露 /mcp）。
+func (s *Server) StartMCP(addr string) error {
+	if strings.TrimSpace(addr) == "" {
+		addr = defaultMcpListenAddr()
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		s.mcpListenErrMsg = err.Error()
+		return err
+	}
+	s.mcpListenErrMsg = ""
+	s.mcpListenAddr = ln.Addr().String()
+	srv := s.mcpHTTPServer(addr)
+	s.mcpHTTP = srv
+	go func() {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Printf("[mcp] HTTP 服务异常退出: %v", err)
+		}
+	}()
+	return nil
+}
+
 func (s *Server) Close() {
+	if s.mcpHTTP != nil {
+		_ = s.mcpHTTP.Close()
+	}
 	s.queue.Stop()
 	_ = s.db.Close()
+}
+
+func defaultMcpListenAddr() string {
+	if v := strings.TrimSpace(os.Getenv("MCP_LISTEN")); v != "" {
+		return v
+	}
+	return "127.0.0.1:3000"
+}
+
+func (s *Server) mcpEndpointURL() string {
+	if v := strings.TrimSpace(os.Getenv("MCP_PUBLIC_URL")); v != "" {
+		if strings.HasSuffix(v, "/mcp") {
+			return v
+		}
+		return strings.TrimRight(v, "/") + "/mcp"
+	}
+	hostPort := s.mcpListenAddr
+	if hostPort == "" {
+		hostPort = defaultMcpListenAddr()
+	}
+	host, port, err := net.SplitHostPort(hostPort)
+	if err == nil {
+		if host == "" || host == "0.0.0.0" || host == "::" || host == "[::]" {
+			host = "127.0.0.1"
+		}
+		return "http://" + net.JoinHostPort(host, port) + "/mcp"
+	}
+	return "http://" + hostPort + "/mcp"
 }
 
 type apiError struct {
@@ -168,6 +233,10 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/settings", s.handleSettingsGet)
 	mux.HandleFunc("PUT /api/settings", s.handleSettingsUpdate)
+
+	mux.HandleFunc("GET /api/mcp/config", s.handleMcpConfigGet)
+	mux.HandleFunc("PUT /api/mcp/config", s.handleMcpConfigUpdate)
+	mux.HandleFunc("/mcp", s.handleMcpRequest)
 
 	mux.HandleFunc("POST /api/print", s.handlePrint)
 	mux.HandleFunc("GET /api/print-jobs", s.handlePrintJobsList)
