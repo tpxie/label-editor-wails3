@@ -169,7 +169,7 @@ func (s *Server) dispatchMcpRequest(method string, params json.RawMessage) (any,
 			},
 			"serverInfo": map[string]any{
 				"name":    "label-editor",
-				"version": "1.0.3",
+				"version": "1.0.4",
 			},
 		}, nil
 	case "ping":

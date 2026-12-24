@@ -367,6 +367,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"ok":      true,
 		"name":    "label-editor",
 		"time":    nowISO(),
-		"version": "1.0.3",
+		"version": "1.0.4",
 	})
 }
