@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -32,16 +33,26 @@ func main() {
 		},
 	})
 
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	statePath := filepath.Join(cfg.DataDir, "window-state.json")
+	savedState, hasSavedState := loadWindowState(statePath)
+	initialState, initialPosition := resolveInitialWindowState(savedState, hasSavedState, app.Screen.GetAll())
+
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Frameless:        true,
 		Title:            "标签工坊 · 标签编辑与打印",
-		Width:            1440,
-		Height:           900,
-		MinWidth:         960,
-		MinHeight:        640,
+		Width:            initialState.Width,
+		Height:           initialState.Height,
+		MinWidth:         minWindowWidth,
+		MinHeight:        minWindowHeight,
+		InitialPosition:  initialPosition,
+		X:                initialState.X,
+		Y:                initialState.Y,
 		BackgroundColour: application.NewRGB(246, 248, 251),
 		URL:              "/",
 	})
+	stateKeeper := newWindowStateKeeper(statePath, initialState)
+	attachWindowStatePersistence(window, stateKeeper, initialState, hasSavedState)
+	app.OnShutdown(stateKeeper.persistNow)
 
 	if err := app.Run(); err != nil {
 		srv.Close()

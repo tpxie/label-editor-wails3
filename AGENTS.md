@@ -36,6 +36,7 @@ wails3 task build
   - `data\label-editor.db`（SQLite，WAL 模式）
   - `data\uploads\`（上传图片）
   - `data\jobs\`（打印载荷 `job-<id>.tspl`）
+  - `data\window-state.json`（窗口位置、大小、最大化状态，见 `window_state.go`）
 - `go run .` 调试时 exe 位于临时目录，建议显式设置 `DATA_DIR`。
 - 测试必须使用 `t.TempDir()` 构造独立 `Config`，不要读写真实 `data` 目录或用户的 `%APPDATA%`。
 - SQLite 连接池限制为单连接（`db.SetMaxOpenConns(1)`）：
@@ -74,6 +75,7 @@ wails3 task build
   - 认证与开关：`/mcp` 先检查启用状态（关闭 403），再校验 `Authorization: Bearer` 令牌（失败 401 + `WWW-Authenticate`），非 POST 返回 405；令牌保存在 `settings` 表的 `mcpToken`，`MCP_API_KEY` 环境变量优先且禁止页面轮换；开关 `mcpEnabled` 默认开启。
   - 独立监听：Wails 桌面版在 `main.go` 调用 `srv.StartMCP("")`，默认监听 `127.0.0.1:3000`（`MCP_LISTEN` 可改），只暴露 `/mcp`；配置管理接口 `GET/PUT /api/mcp/config` 仅挂在 Wails 内部 AssetServer，不暴露到 MCP 监听端口。设置页地址使用接口返回的 `endpointUrl`（勿写死 `location.origin`，Wails 内为 `wails.localhost`）。
   - 测试必须继续使用模拟打印机；`mcp_test.go` 覆盖协议、认证、工具端到端与外部监听，禁止在测试中触发真实 `print_label` 出纸。
+- 窗口状态持久化在 `window_state.go`：`data\window-state.json` 记录正常窗口的位置/尺寸与最大化标记（最大化时不覆盖正常 bounds）；启动时校验/钳制到可见屏幕 WorkArea，离屏时回退到主屏居中；窗口移动/缩放/最大化/还原经防抖写入，关闭前同步落盘，上次最大化则显示后自动最大化。注意 Wails Windows 会把初始 `(0,0)` 当作 `CW_USEDEFAULT`，保存坐标恰为 `(0,0)` 时由 `WindowShow` 钩子显式 `SetBounds` 修正。
 - 占位符语法、PDF 导出、TSPL 细节见 `README.md`。
 - 界面/文档相关截图存放在 `docs/screenshots/`；如界面大改请更新截图。
 

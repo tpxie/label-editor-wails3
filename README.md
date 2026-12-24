@@ -5,7 +5,7 @@
 - **无登录**：去掉账号、会话、权限和用户管理，打开即用。
 - **宿主机直打**：通过 Windows `winspool.drv` 以 RAW 方式把 TSPL 指令发送到本机已安装的打印机，不依赖 SMB / `smbclient`。
 - **单文件 exe**：前端静态资源、字体、图标全部内嵌，数据默认放在 exe 同级 `data\` 目录。
-- **无边框桌面窗口**：自定义标题栏，支持拖拽移动、双击最大化/还原、最小化/关闭，窗口边缘可缩放。
+- **无边框桌面窗口**：自定义标题栏，支持拖拽移动、双击最大化/还原、最小化/关闭，窗口边缘可缩放；自动记住窗口大小、位置与最大化状态，下次启动恢复（离屏时自动移回可见屏幕）。
 
 ![模板库](docs/screenshots/templates.png)
 
@@ -70,6 +70,7 @@ bin\
 ├─ label-editor.exe
 └─ data\
    ├─ label-editor.db      SQLite 数据库（模板、版本、数据源、打印任务、设置）
+   ├─ window-state.json    窗口位置、大小与最大化状态（下次启动恢复）
    ├─ uploads\             上传的图片
    └─ jobs\                打印任务 TSPL 载荷（job-<id>.tspl）
 ```
@@ -282,6 +283,7 @@ curl -s http://127.0.0.1:3000/mcp \
 
 ```text
 ├─ main.go                 Wails v3 应用入口（无边框窗口、AssetServer、生命周期）
+├─ window_state.go         窗口大小/位置/最大化状态持久化与屏幕边界校验
 ├─ assets.go               go:embed 前端资源与字体（字体 gzip 内嵌、运行时解压）
 ├─ config.go               数据目录（exe 同级 data/，支持 DATA_DIR）
 ├─ db.go                   SQLite（modernc.org/sqlite，纯 Go，无 CGO）建表与迁移
@@ -360,7 +362,7 @@ POST /api/export/image
 go test ./...
 ```
 
-测试覆盖：占位符/日期格式化、记录范围与份数、文档规范化、全部条码码制编码、TSPL 生成（原生/位图/裁剪/旋转/文本模式）、CSV 解析、模板 JSON 校验与导入接口、设置读写、图片上传、模板 CRUD/版本/回滚、打印任务提交→队列发送→完成/失败、载荷下载、重试、PDF 导出、单张 PNG 图片导出（尺寸/DPI 头/多张拒绝/空白条码错误）、MCP 配置/令牌/开关/协议（initialize / tools/list / tools/call / 通知 / 错误码）、22 个 MCP 工具端到端与独立监听端口访问、错误分支。
+测试覆盖：占位符/日期格式化、记录范围与份数、文档规范化、全部条码码制编码、TSPL 生成（原生/位图/裁剪/旋转/文本模式）、CSV 解析、模板 JSON 校验与导入接口、设置读写、图片上传、模板 CRUD/版本/回滚、打印任务提交→队列发送→完成/失败、载荷下载、重试、PDF 导出、单张 PNG 图片导出（尺寸/DPI 头/多张拒绝/空白条码错误）、窗口状态读写与多屏/离屏边界校验、MCP 配置/令牌/开关/协议（initialize / tools/list / tools/call / 通知 / 错误码）、22 个 MCP 工具端到端与独立监听端口访问、错误分支。
 
 > 测试中的打印机枚举、默认打印机、打印发送全部使用桩实现（`PrintQueue.sender` 等）；若误触真实打印接口测试会直接失败。
 
