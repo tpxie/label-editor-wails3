@@ -1,6 +1,6 @@
 # 开发约定（Agent 须知）
 
-本项目是参考 `E:\code\ai\tsc`（Node.js / Express + 静态前端）改写的 **Go + Wails v3.1.0** Windows 桌面应用。
+本项目是参考 `E:\code\ai\tsc`（Node.js / Express + 静态前端）改写的 **Go + Wails v3.2.0** Windows 桌面应用。
 
 ## 1. 打印相关硬性约定
 
@@ -27,7 +27,7 @@ wails3 task build
 ```
 
 - 输出可执行文件：`bin\label-editor.exe`。
-- Wails 依赖固定为 `github.com/wailsapp/wails/v3 v3.1.0`，升级需同步验证 Windows 无边框窗口、图标资源与 AssetServer 行为。
+- Wails 依赖固定为 `github.com/wailsapp/wails/v3 v3.2.0`，升级需同步验证 Windows 无边框窗口、图标资源与 AssetServer 行为。
 - exe 图标/版本信息由根目录 `label-editor_windows_amd64.syso` 自动链接；修改 `build/appicon.png`、`build/windows/icon.ico`、`build/windows/info.json`、`build/windows/wails.exe.manifest` 后执行 `wails3 task icons` 重新生成 syso。不要删除该 syso。
 
 ## 3. 数据目录与数据库
