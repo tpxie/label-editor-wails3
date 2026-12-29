@@ -28,11 +28,13 @@
     }
 
     const stored = readStored();
+    const storedRotation = Number(stored.rotation);
     const state = {
       dsId: '',
       dsDetail: null,
       copies: Number(stored.copies) > 0 ? Number(stored.copies) : (Number(settings.defaultCopies) || 1),
       seqStart: Number(settings.sequenceStart) || 0,
+      rotation: [0, 90, 180, 270].indexOf(storedRotation) >= 0 ? storedRotation : 0,
       range: '',
       job: null,
       pollTimer: null,
@@ -80,11 +82,13 @@
               '<input class="input" type="number" step="1" data-field="seq">' +
             '</div>' +
             '<div class="field">' +
-              '<label class="field-label">可选变量提示</label>' +
-              '<div class="field-hint" style="padding-top:4px">' +
-                '<code>{{@seq}}</code> 逐张自增；<code>{{@date}}</code> / <code>{{@time}}</code> 打印时间。' +
-              '</div>' +
+              '<label class="field-label">整张标签旋转（顺时针）</label>' +
+              '<div class="cselect-host" data-field="rotation"></div>' +
             '</div>' +
+          '</div>' +
+          '<div class="field-hint" style="margin-top:-4px">' +
+            '<code>{{@seq}}</code> 逐张自增；<code>{{@date}}</code> / <code>{{@time}}</code> 打印时间。<br>' +
+            '整张标签旋转会随打印、PDF、PNG 导出一致生效；90° / 270° 会交换标签宽高。' +
           '</div>' +
           '<div class="pd-summary"></div>' +
           '<div class="pd-job" style="display:none"></div>' +
@@ -101,6 +105,7 @@
 
     const $ = function (sel) { return backdrop.querySelector(sel); };
     const dsHost = $('[data-field="ds"]');
+    const rotHost = $('[data-field="rotation"]');
     const elRange = $('[data-field="range"]');
     const elCopies = $('[data-field="copies"]');
     const elSeq = $('[data-field="seq"]');
@@ -134,6 +139,20 @@
         updateRangeUi();
         renderSummary();
         loadDetailForSelected();
+      }
+    });
+    const rotationSelect = App.createSelect(rotHost, {
+      options: [
+        { value: '0', label: '0°（不旋转）' },
+        { value: '90', label: '90° 顺时针（宽高互换）' },
+        { value: '180', label: '180° 倒置' },
+        { value: '270', label: '270° 顺时针（宽高互换）' }
+      ],
+      value: String(state.rotation),
+      menuMinWidth: 248,
+      onChange: function (v) {
+        state.rotation = Number(v) || 0;
+        renderSummary();
       }
     });
 
@@ -199,6 +218,8 @@
         const rangeText = state.dsId && state.range.trim() ? (plan.recordCount + ' 条（范围：' + App.escapeHtml(state.range.trim()) + '）') : (state.dsId ? ('全部 ' + totalRec + ' 条') : '单张');
         rows.push(['记录数', rangeText]);
         rows.push(['份数 / 序列号起始', plan.copies + ' 份 / ' + (Number(state.seqStart) || 0)]);
+        const rot = Number(state.rotation) || 0;
+        rows.push(['整张旋转', rot + '°' + (rot === 90 || rot === 270 ? '（宽高互换）' : '')]);
         rows.push(['预计生成', '<b>' + plan.total + ' 张标签</b>']);
       }
       elSummary.innerHTML = rows.map(function (r) {
@@ -220,7 +241,8 @@
         dataSourceId: state.dsId ? Number(state.dsId) : null,
         recordRange: state.dsId ? (state.range.trim() === '' ? null : state.range.trim()) : null,
         copies: state.copies,
-        sequenceStart: state.seqStart
+        sequenceStart: state.seqStart,
+        rotation: Number(state.rotation) || 0
       };
     }
 
@@ -315,6 +337,7 @@
     function close() {
       stopPoll();
       try { dsSelect.close(); } catch (err) { /* ignore */ }
+      try { rotationSelect.close(); } catch (err) { /* ignore */ }
       document.removeEventListener('keydown', onKey);
       backdrop.remove();
       if (typeof opts.onClose === 'function') opts.onClose();
@@ -350,7 +373,7 @@
         await ensureSaved();
         const res = await App.api('POST', '/api/export/pdf', payload, { response: 'blob' });
         App.downloadBlob(res.blob, getTemplateName() + '.pdf');
-        writeStored({ dataSourceId: state.dsId || stored.dataSourceId || '', copies: state.copies });
+        writeStored({ dataSourceId: state.dsId || stored.dataSourceId || '', copies: state.copies, rotation: state.rotation });
         App.toast('PDF 已开始下载', 'success');
       } catch (e) {
         App.toast(e.message, 'error');
@@ -368,7 +391,7 @@
       try {
         await ensureSaved();
         const job = await App.api('POST', '/api/print', payload);
-        writeStored({ dataSourceId: state.dsId || stored.dataSourceId || '', copies: state.copies });
+        writeStored({ dataSourceId: state.dsId || stored.dataSourceId || '', copies: state.copies, rotation: state.rotation });
         state.job = job;
         renderJob();
         pollJob();

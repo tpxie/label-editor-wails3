@@ -258,15 +258,45 @@ p { margin: 0; }
   gap: 16px;
 }
 .tpl-card {
+  position: relative;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transition: box-shadow 0.18s, transform 0.18s, border-color 0.18s;
+  transition: box-shadow 0.18s, transform 0.18s, border-color 0.18s, opacity 0.18s;
 }
 .tpl-card:hover { box-shadow: var(--shadow); transform: translateY(-2px); border-color: #cbd5e1; }
+.tpl-card.dragging { opacity: 0.45; }
+.tpl-card.dragging:hover { transform: none; }
+.tpl-card.drag-before { box-shadow: -4px 0 0 0 var(--primary), var(--shadow); border-color: #93c5fd; }
+.tpl-card.drag-after { box-shadow: 4px 0 0 0 var(--primary), var(--shadow); border-color: #93c5fd; }
+.tpl-drag-handle {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: grab;
+  user-select: none;
+  opacity: 0.55;
+  box-shadow: var(--shadow-sm);
+  transition: opacity 0.15s, border-color 0.15s, color 0.15s, background 0.15s;
+}
+.tpl-card:hover .tpl-drag-handle { opacity: 1; }
+.tpl-drag-handle:hover { color: var(--primary); border-color: #93c5fd; background: #fff; }
+.tpl-drag-handle:active { cursor: grabbing; }
 .tpl-thumb {
   position: relative;
   height: 150px;

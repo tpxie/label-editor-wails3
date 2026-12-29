@@ -524,13 +524,12 @@ func (s *Server) importTemplatePayload(body map[string]any) (*templateRow, error
 	}
 
 	now := nowISO()
-	res, err := s.db.Exec(`INSERT INTO templates (name, category, doc_json, width_mm, height_mm, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		parsed.Name, parsed.Category, jsonString(parsed.Doc), toFloat(parsed.Doc.Page["widthMm"]), toFloat(parsed.Doc.Page["heightMm"]), now, now)
+	resID, err := s.insertTemplate(parsed.Name, parsed.Category, parsed.Doc, now)
 	if err != nil {
 		cleanup()
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
+	id := resID
 	if err := s.insertTemplateVersion(id, parsed.Doc); err != nil {
 		cleanup()
 		_, _ = s.db.Exec("DELETE FROM templates WHERE id = ?", id)

@@ -106,8 +106,8 @@ func TestMcpConfigAuthAndProtocol(t *testing.T) {
 		t.Fatalf("endpointUrl wrong: %v", cfg["endpointUrl"])
 	}
 	tools := cfg["tools"].([]any)
-	if len(tools) != 22 {
-		t.Fatalf("tools count = %d, want 22", len(tools))
+	if len(tools) != 23 {
+		t.Fatalf("tools count = %d, want 23", len(tools))
 	}
 	toolSet := map[string]bool{}
 	for _, x := range tools {
@@ -115,7 +115,7 @@ func TestMcpConfigAuthAndProtocol(t *testing.T) {
 	}
 	for _, name := range []string{
 		"get_guide", "list_templates", "get_template", "create_template", "update_template", "delete_template",
-		"duplicate_template", "list_template_versions", "restore_template_version", "export_template_json",
+		"duplicate_template", "reorder_templates", "list_template_versions", "restore_template_version", "export_template_json",
 		"import_template_json", "list_data_sources", "get_data_source", "save_data_source", "import_csv_data_source",
 		"delete_data_source", "list_uploads", "upload_image", "render_label_image", "print_label",
 		"list_print_jobs", "retry_print_job",
@@ -178,7 +178,7 @@ func TestMcpConfigAuthAndProtocol(t *testing.T) {
 	var listResp map[string]any
 	_ = json.Unmarshal(data, &listResp)
 	toolList := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(toolList) != 22 {
+	if len(toolList) != 23 {
 		t.Fatalf("tools/list count = %d", len(toolList))
 	}
 	firstTool := toolList[0].(map[string]any)

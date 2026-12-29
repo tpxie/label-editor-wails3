@@ -213,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/templates/categories", s.handleTemplateCategories)
 	mux.HandleFunc("POST /api/templates", s.handleTemplateCreate)
 	mux.HandleFunc("POST /api/templates/import", s.handleTemplateImport)
+	mux.HandleFunc("POST /api/templates/reorder", s.handleTemplateReorder)
 	mux.HandleFunc("GET /api/templates/{id}", s.handleTemplateGet)
 	mux.HandleFunc("PUT /api/templates/{id}", s.handleTemplateUpdate)
 	mux.HandleFunc("DELETE /api/templates/{id}", s.handleTemplateDelete)

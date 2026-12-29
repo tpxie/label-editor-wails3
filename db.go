@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS templates (
   doc_json TEXT NOT NULL,
   width_mm REAL NOT NULL DEFAULT 60,
   height_mm REAL NOT NULL DEFAULT 40,
+  sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -78,15 +79,65 @@ func openDB(dbPath string) (*sql.DB, error) {
 	ensureColumn(db, "print_jobs", "params_json", "TEXT")
 	ensureColumn(db, "print_jobs", "data_source_name", "TEXT NOT NULL DEFAULT ''")
 	ensureColumn(db, "print_jobs", "template_name", "TEXT NOT NULL DEFAULT ''")
+	// 模板自定义排序：旧库补列，并按原有默认展示顺序（最近更新在前）初始化排序值。
+	if ensureColumn(db, "templates", "sort_order", "INTEGER NOT NULL DEFAULT 0") {
+		if err := initTemplateSortOrder(db); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	return db, nil
 }
 
-func ensureColumn(db *sql.DB, table, column, ddl string) {
+func initTemplateSortOrder(db *sql.DB) error {
+	rows, err := db.Query("SELECT id FROM templates ORDER BY updated_at DESC, id DESC")
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare("UPDATE templates SET sort_order = ? WHERE id = ?")
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	for i, id := range ids {
+		if _, err := stmt.Exec(i+1, id); err != nil {
+			_ = stmt.Close()
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if err := stmt.Close(); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func ensureColumn(db *sql.DB, table, column, ddl string) bool {
 	rows, err := db.Query("PRAGMA table_info(" + table + ")")
 	if err != nil {
-		return
+		return false
 	}
-	defer rows.Close()
+	found := false
 	for rows.Next() {
 		var cid int
 		var name, ctype string
@@ -94,10 +145,17 @@ func ensureColumn(db *sql.DB, table, column, ddl string) {
 		var dflt any
 		var pk int
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err == nil && name == column {
-			return
+			found = true
 		}
 	}
-	_, _ = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + ddl)
+	rows.Close()
+	if found {
+		return false
+	}
+	if _, err := db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + ddl); err != nil {
+		return false
+	}
+	return true
 }
 
 func nowISO() string {

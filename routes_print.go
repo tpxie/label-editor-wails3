@@ -24,6 +24,7 @@ type jobParamsCtx struct {
 	Copies         int
 	SequenceStart  int
 	RecordRange    any
+	Rotation       int
 }
 
 func (s *Server) loadTemplateForPrint(idVal any) (*templateRow, Doc, error) {
@@ -31,7 +32,7 @@ func (s *Server) loadTemplateForPrint(idVal any) (*templateRow, Doc, error) {
 	if !ok {
 		return nil, Doc{}, httpErr(http.StatusBadRequest, "缺少模板 ID")
 	}
-	row, err := scanTemplateRow(s.db.QueryRow("SELECT id, name, category, doc_json, width_mm, height_mm, created_at, updated_at FROM templates WHERE id = ?", id))
+	row, err := scanTemplateRow(s.db.QueryRow("SELECT id, name, category, doc_json, width_mm, height_mm, sort_order, created_at, updated_at FROM templates WHERE id = ?", id))
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, Doc{}, httpErr(http.StatusNotFound, "模板不存在")
@@ -89,7 +90,15 @@ func (s *Server) loadDataSourceForPrint(idVal any) (*DataSourceData, error) {
 
 func (s *Server) resolveJobParams(body map[string]any) (*jobParamsCtx, error) {
 	settings := s.settings.Get()
-	tpl, doc, err := s.loadTemplateForPrint(body["templateId"])
+	tpl, originalDoc, err := s.loadTemplateForPrint(body["templateId"])
+	if err != nil {
+		return nil, err
+	}
+	rotation, err := normalizePrintRotation(body["rotation"])
+	if err != nil {
+		return nil, err
+	}
+	doc, err := rotateDoc(originalDoc, rotation)
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +131,7 @@ func (s *Server) resolveJobParams(body map[string]any) (*jobParamsCtx, error) {
 		Copies:        copies,
 		SequenceStart: sequenceStart,
 		RecordRange:   recordRange,
+		Rotation:      rotation,
 	}
 	if ds != nil {
 		id := ds.ID
@@ -143,6 +153,15 @@ func formatJob(s *Server, row *JobRow) map[string]any {
 	var recordRange any = nil
 	if row.RecordRangeJSON != "" {
 		_ = json.Unmarshal([]byte(row.RecordRangeJSON), &recordRange)
+	}
+	rotation := 0
+	if row.ParamsJSON.Valid && row.ParamsJSON.String != "" {
+		var params map[string]any
+		if err := json.Unmarshal([]byte(row.ParamsJSON.String), &params); err == nil && params != nil {
+			if r, err := normalizePrintRotation(params["rotation"]); err == nil {
+				rotation = r
+			}
+		}
 	}
 	hasPayload := false
 	if row.PayloadFile.Valid && row.PayloadFile.String != "" {
@@ -175,6 +194,7 @@ func formatJob(s *Server, row *JobRow) map[string]any {
 		"copies":         row.Copies,
 		"totalLabels":    row.TotalLabels,
 		"recordRange":    recordRange,
+		"rotation":       rotation,
 		"status":         row.Status,
 		"payloadSummary": row.PayloadSummary,
 		"error":          errVal,
@@ -250,9 +270,14 @@ func (s *Server) createPrintJob(body map[string]any) (map[string]any, error) {
 		"recordRange":   ctx.RecordRange,
 		"copies":        ctx.Copies,
 		"sequenceStart": ctx.SequenceStart,
+		"rotation":      ctx.Rotation,
 	}
 	if ctx.DataSourceID != nil {
 		paramsJSON["dataSourceId"] = *ctx.DataSourceID
+	}
+	summary := payload.Summary
+	if note := rotationLabel(ctx.Rotation); note != "" {
+		summary = summary + " · " + note
 	}
 	row, err := s.saveNewJob(jobMeta{
 		TemplateID:     ctx.TemplateID,
@@ -262,7 +287,7 @@ func (s *Server) createPrintJob(body map[string]any) (map[string]any, error) {
 		Copies:         ctx.Copies,
 		RecordRange:    ctx.RecordRange,
 		ParamsJSON:     paramsJSON,
-	}, payload.Buffer, payload.Summary, payload.TotalLabels)
+	}, payload.Buffer, summary, payload.TotalLabels)
 	if err != nil {
 		return nil, err
 	}
@@ -449,6 +474,10 @@ func (s *Server) retryPrintJob(id int64) (map[string]any, error) {
 	if err != nil {
 		return nil, httpErr(http.StatusBadRequest, err.Error())
 	}
+	summary := payload.Summary
+	if note := rotationLabel(ctx.Rotation); note != "" {
+		summary = summary + " · " + note
+	}
 	row, err := s.saveNewJob(jobMeta{
 		TemplateID:     ctx.TemplateID,
 		TemplateName:   ctx.TemplateName,
@@ -457,7 +486,7 @@ func (s *Server) retryPrintJob(id int64) (map[string]any, error) {
 		Copies:         ctx.Copies,
 		RecordRange:    ctx.RecordRange,
 		ParamsJSON:     params,
-	}, payload.Buffer, payload.Summary, payload.TotalLabels)
+	}, payload.Buffer, summary, payload.TotalLabels)
 	if err != nil {
 		return nil, err
 	}

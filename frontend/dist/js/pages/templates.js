@@ -9,6 +9,9 @@ function templatesPage() {
     createOpen: false,
     creating: false,
     importing: false,
+    dragId: null,
+    dragOverId: null,
+    dragOverAfter: false,
     defaultDpi: 203,
     form: { name: '', category: '', widthMm: 60, heightMm: 40, gapMm: 2, dpi: 203 },
     presets: LabelModel.PAGE_PRESETS,
@@ -52,6 +55,73 @@ function templatesPage() {
     },
 
     fmt(iso) { return App.fmtDate(iso); },
+
+    // ===== 自定义拖拽排序 =====
+    onDragStart(t, e) {
+      if (this.items.length < 2) {
+        if (e && e.preventDefault) e.preventDefault();
+        return;
+      }
+      this.dragId = t.id;
+      this.dragOverId = null;
+      this.dragOverAfter = false;
+      if (e && e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', String(t.id)); } catch (err) { /* ignore */ }
+      }
+    },
+
+    onDragEnd() {
+      this.dragId = null;
+      this.dragOverId = null;
+      this.dragOverAfter = false;
+    },
+
+    onCardDragOver(t, e) {
+      if (this.dragId == null || t.id === this.dragId) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const dx = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
+      const dy = (e.clientY - rect.top) / Math.max(1, rect.height) - 0.5;
+      const after = Math.abs(dx) >= Math.abs(dy) ? dx > 0 : dy > 0;
+      if (this.dragOverId !== t.id || this.dragOverAfter !== after) {
+        this.dragOverId = t.id;
+        this.dragOverAfter = after;
+      }
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    },
+
+    onCardDragLeave(t, e) {
+      if (this.dragOverId !== t.id) return;
+      const to = e.relatedTarget;
+      if (to && e.currentTarget.contains(to)) return;
+      this.dragOverId = null;
+    },
+
+    async onCardDrop(t, e) {
+      const dragId = this.dragId;
+      if (dragId == null) return;
+      const after = this.dragOverId === t.id ? this.dragOverAfter : false;
+      this.onDragEnd();
+      if (dragId === t.id) return;
+      const from = this.items.findIndex((x) => x.id === dragId);
+      if (from < 0) return;
+      const dragged = this.items[from];
+      const rest = this.items.filter((x) => x.id !== dragId);
+      let to = rest.findIndex((x) => x.id === t.id);
+      if (to < 0) return;
+      if (after) to += 1;
+      rest.splice(to, 0, dragged);
+      // 顺序未变化时不请求接口
+      if (rest.every((x, i) => x.id === this.items[i].id)) return;
+      this.items = rest;
+      try {
+        await App.api('POST', '/api/templates/reorder', { ids: rest.map((x) => x.id) });
+        App.toast('模板顺序已保存', 'success');
+      } catch (err) {
+        App.toast('保存排序失败：' + err.message, 'error');
+        this.load();
+      }
+    },
 
     openCreate() {
       this.form = { name: '', category: this.category || '', widthMm: 60, heightMm: 40, gapMm: 2, dpi: this.defaultDpi || 203 };

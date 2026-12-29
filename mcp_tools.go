@@ -48,6 +48,10 @@ func mcpNumProp(desc string) map[string]any {
 	return map[string]any{"type": "number", "description": desc}
 }
 
+func mcpRotationProp(desc string) map[string]any {
+	return map[string]any{"type": "integer", "enum": []any{0, 90, 180, 270}, "description": desc}
+}
+
 func mcpObjProp(desc string) map[string]any {
 	return map[string]any{"type": "object", "description": desc, "additionalProperties": true}
 }
@@ -85,7 +89,7 @@ func (s *Server) mcpTools() []mcpTool {
 		},
 		{
 			Name: "list_templates", Title: "模板列表",
-			Description: "列出标签模板（可按关键词/分类筛选）。",
+			Description: "按自定义排序列出标签模板（可按关键词/分类筛选）。",
 			InputSchema: mcpSchemaObject(map[string]any{
 				"q":        mcpStrProp("按名称或分类搜索"),
 				"category": mcpStrProp("分类筛选"),
@@ -137,6 +141,19 @@ func (s *Server) mcpTools() []mcpTool {
 				"id": mcpIntProp("模板 ID"),
 			}, "id"),
 			Handler: s.mcpToolDuplicateTemplate,
+		},
+		{
+			Name: "reorder_templates", Title: "模板自定义排序",
+			Description: "按指定顺序更新标签模板的自定义排序（模板库拖拽排序的接口版本）。传入全部模板 ID 时按该顺序排列；只传部分 ID 时它们按新顺序占据原排序槽位，其余模板位置不变。",
+			InputSchema: mcpSchemaObject(map[string]any{
+				"ids": map[string]any{
+					"type":        "array",
+					"items":       map[string]any{"type": "integer", "minimum": 1},
+					"minItems":    1,
+					"description": "按新顺序排列的模板 ID 数组",
+				},
+			}, "ids"),
+			Handler: s.mcpToolReorderTemplates,
 		},
 		{
 			Name: "list_template_versions", Title: "模板历史版本",
@@ -240,25 +257,27 @@ func (s *Server) mcpTools() []mcpTool {
 		},
 		{
 			Name: "render_label_image", Title: "渲染标签图片",
-			Description: "渲染单张标签为 PNG 图片并直接返回图片内容（用于检查排版效果）；支持数据源绑定字段。仅支持单张标签：记录范围需为 1 条且份数为 1。",
+			Description: "渲染单张标签为 PNG 图片并直接返回图片内容（用于检查排版效果）；支持数据源绑定字段与整张标签旋转。仅支持单张标签：记录范围需为 1 条且份数为 1。",
 			InputSchema: mcpSchemaObject(map[string]any{
 				"templateId":    mcpIntProp("模板 ID"),
 				"dataSourceId":  mcpNullableIdProp("数据源 ID（可选）"),
 				"recordRange":   mcpRangeProp("记录范围，1 起始，如 \"1\" 或 \"1-3,5\"；省略表示全部记录（仅限 1 条时可用）"),
 				"sequenceStart": mcpIntProp("序列号起始值"),
 				"scale":         mcpNumProp("导出倍率 1–4，默认 2（相对模板 DPI）"),
+				"rotation":      mcpRotationProp("整张标签旋转角度（顺时针 0/90/180/270，默认 0）；90/270 会交换标签宽高，打印/PDF/PNG 一致生效"),
 			}, "templateId"),
 			Handler: s.mcpToolRenderLabelImage,
 		},
 		{
 			Name: "print_label", Title: "提交打印任务",
-			Description: "提交 TSPL 打印任务到宿主机打印机队列。返回任务信息；状态 queued → sent → done/failed。注意 done 仅表示已成功提交到 Windows 打印队列。",
+			Description: "提交 TSPL 打印任务到宿主机打印机队列（支持整张标签旋转）。返回任务信息；状态 queued → sent → done/failed。注意 done 仅表示已成功提交到 Windows 打印队列。",
 			InputSchema: mcpSchemaObject(map[string]any{
 				"templateId":    mcpIntProp("模板 ID"),
 				"dataSourceId":  mcpNullableIdProp("数据源 ID（可选）"),
 				"recordRange":   mcpRangeProp("记录范围，1 起始，如 \"1-3\" 或 \"1,3,5\"；省略表示全部记录"),
 				"copies":        mcpIntProp("每张标签重复份数（默认取打印设置）"),
 				"sequenceStart": mcpIntProp("序列号起始值（默认取打印设置）"),
+				"rotation":      mcpRotationProp("整张标签旋转角度（顺时针 0/90/180/270，默认 0）；90/270 会交换标签宽高，打印/PDF/PNG 一致生效"),
 			}, "templateId"),
 			Handler: s.mcpToolPrintLabel,
 		},
@@ -450,7 +469,7 @@ func (s *Server) mcpToolListTemplates(args map[string]any) (any, error) {
 	}
 	q = strings.TrimSpace(q)
 	category = strings.TrimSpace(category)
-	sqlStr := "SELECT id, name, category, doc_json, width_mm, height_mm, created_at, updated_at FROM templates"
+	sqlStr := "SELECT id, name, category, doc_json, width_mm, height_mm, sort_order, created_at, updated_at FROM templates"
 	var where []string
 	var dbArgs []any
 	if q != "" {
@@ -464,7 +483,7 @@ func (s *Server) mcpToolListTemplates(args map[string]any) (any, error) {
 	if len(where) > 0 {
 		sqlStr += " WHERE " + strings.Join(where, " AND ")
 	}
-	sqlStr += " ORDER BY updated_at DESC, id DESC"
+	sqlStr += " ORDER BY sort_order ASC, id ASC"
 	rows, err := s.db.Query(sqlStr, dbArgs...)
 	if err != nil {
 		return nil, err
@@ -482,6 +501,18 @@ func (s *Server) mcpToolListTemplates(args map[string]any) (any, error) {
 		out = append(out, s.templateSummary(row))
 	}
 	return out, nil
+}
+
+func (s *Server) mcpToolReorderTemplates(args map[string]any) (any, error) {
+	raw, ok := args["ids"]
+	if !ok || raw == nil {
+		return nil, fmt.Errorf("缺少必填参数：ids")
+	}
+	res, err := s.reorderTemplates(raw)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"message": "模板顺序已更新", "order": res["order"]}, nil
 }
 
 func (s *Server) mcpToolGetTemplate(args map[string]any) (any, error) {
@@ -535,12 +566,10 @@ func (s *Server) assertReferencedImagesExist(doc Doc) error {
 
 func (s *Server) mcpInsertTemplate(name, category string, doc Doc) (*templateRow, error) {
 	now := nowISO()
-	res, err := s.db.Exec(`INSERT INTO templates (name, category, doc_json, width_mm, height_mm, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		name, category, jsonString(doc), toFloat(doc.Page["widthMm"]), toFloat(doc.Page["heightMm"]), now, now)
+	id, err := s.insertTemplate(name, category, doc, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	if err := s.insertTemplateVersion(id, doc); err != nil {
 		_, _ = s.db.Exec("DELETE FROM templates WHERE id = ?", id)
 		return nil, err
@@ -1341,6 +1370,11 @@ func (s *Server) mcpToolRenderLabelImage(args map[string]any) (any, error) {
 	} else if has {
 		scaleVal = sc
 	}
+	if rot, has, err := mcpGetInt(args, "rotation", false, 0, 270); err != nil {
+		return nil, err
+	} else if has {
+		body["rotation"] = rot
+	}
 	ctx, err := s.resolveJobParams(body)
 	if err != nil {
 		return nil, err
@@ -1365,6 +1399,7 @@ func (s *Server) mcpToolRenderLabelImage(args map[string]any) (any, error) {
 		"templateName":  ctx.TemplateName,
 		"dataSourceId":  dsIDOut,
 		"recordIndexes": built.RecordIndices,
+		"rotation":      ctx.Rotation,
 		"widthPx":       pngRes.Width,
 		"heightPx":      pngRes.Height,
 		"dpi":           int(math.Round(pngRes.DPI)),
@@ -1402,6 +1437,11 @@ func (s *Server) mcpToolPrintLabel(args map[string]any) (any, error) {
 		return nil, err
 	} else if has {
 		body["sequenceStart"] = seq
+	}
+	if rot, has, err := mcpGetInt(args, "rotation", false, 0, 270); err != nil {
+		return nil, err
+	} else if has {
+		body["rotation"] = rot
 	}
 	job, err := s.createPrintJob(body)
 	if err != nil {

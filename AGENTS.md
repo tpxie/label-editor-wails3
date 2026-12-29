@@ -71,11 +71,15 @@ wails3 task build
   - JSON 请求体上限 40MB（`server.go`）。
 - 单张 PNG 图片导出：编辑器顶栏「导出图片」调用 `POST /api/export/image`，实现在 `image_export.go`（gg + 内嵌字体，默认 2×，单边 ≤4096px，仅允许 1 张标签；文件名 `tsc-标签名称.png`）；注意 gg 的 `Clip` 遮罩在 `Push/Pop` 后不会恢复，文本裁剪采用独立透明图层而不是 `Clip`。
 - MCP 接口（与参考项目功能对齐）：
-  - `POST /mcp` Streamable HTTP 无状态 JSON-RPC 2.0：支持 `initialize` / `notifications/*`（202 空响应）/ `ping` / `tools/list` / `tools/call`；工具错误以 `result.isError=true + "错误：..."` 返回；22 个工具定义与 `src/mcp/tools.js` 对齐（`mcp_tools.go`）。
+  - `POST /mcp` Streamable HTTP 无状态 JSON-RPC 2.0：支持 `initialize` / `notifications/*`（202 空响应）/ `ping` / `tools/list` / `tools/call`；工具错误以 `result.isError=true + "错误：..."` 返回；23 个工具定义与 `src/mcp/tools.js` 对齐（`mcp_tools.go`）。
   - 认证与开关：`/mcp` 先检查启用状态（关闭 403），再校验 `Authorization: Bearer` 令牌（失败 401 + `WWW-Authenticate`），非 POST 返回 405；令牌保存在 `settings` 表的 `mcpToken`，`MCP_API_KEY` 环境变量优先且禁止页面轮换；开关 `mcpEnabled` 默认开启。
   - 独立监听：Wails 桌面版在 `main.go` 调用 `srv.StartMCP("")`，默认监听 `127.0.0.1:3000`（`MCP_LISTEN` 可改），只暴露 `/mcp`；配置管理接口 `GET/PUT /api/mcp/config` 仅挂在 Wails 内部 AssetServer，不暴露到 MCP 监听端口。设置页地址使用接口返回的 `endpointUrl`（勿写死 `location.origin`，Wails 内为 `wails.localhost`）。
   - 测试必须继续使用模拟打印机；`mcp_test.go` 覆盖协议、认证、工具端到端与外部监听，禁止在测试中触发真实 `print_label` 出纸。
 - 窗口状态持久化在 `window_state.go`：`data\window-state.json` 记录正常窗口的位置/尺寸与最大化标记（最大化时不覆盖正常 bounds）；启动时校验/钳制到可见屏幕 WorkArea，离屏时回退到主屏居中；窗口移动/缩放/最大化/还原经防抖写入，关闭前同步落盘，上次最大化则显示后自动最大化。注意 Wails Windows 会把初始 `(0,0)` 当作 `CW_USEDEFAULT`，保存坐标恰为 `(0,0)` 时由 `WindowShow` 钩子显式 `SetBounds` 修正。
+- 整张标签旋转与模板自定义排序（与参考项目 `9079959` 对齐）：
+  - `print_transform.go`：`normalizePrintRotation` 接受 0/90/180/270（360/-90 等规范化为对应角度，其余 400）；`rotateDoc` 生成旋转后的文档副本（页面宽高在 90/270 交换，对象中心坐标与 rotation 同步变换），不修改模板本身。`/api/print`、`/api/export/pdf`、`/api/export/image`、MCP `render_label_image`/`print_label` 共用；打印任务 `params_json` 记录 `rotation`，任务 DTO 返回 `rotation`，重试沿用。
+  - 模板排序：`templates.sort_order`（旧库 `openDB` 自动补列并按 `updated_at DESC, id DESC` 初始化 1..n）；新建/复制/导入/MCP 创建均排在列表最前；`POST /api/templates/reorder` 与 MCP `reorder_templates` 按给定 IDs 重排，部分 ID 只占据原槽位；`list_templates` 统一 `ORDER BY sort_order ASC, id ASC`。
+  - 前端模板库 `templates.js`/`index.html`/`app.css` 实现卡片左侧 `⠿` 拖拽与拖放指示；`printdialog.js` 增加整张标签旋转下拉（选项存入 `localStorage`），调用打印/PDF 时带上 `rotation`。
 - 占位符语法、PDF 导出、TSPL 细节见 `README.md`。
 - 界面/文档相关截图存放在 `docs/screenshots/`；如界面大改请更新截图。
 

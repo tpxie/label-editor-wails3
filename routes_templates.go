@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 )
@@ -15,13 +16,14 @@ type templateRow struct {
 	DocJSON   string
 	WidthMM   float64
 	HeightMM  float64
+	SortOrder int64
 	CreatedAt string
 	UpdatedAt string
 }
 
 func scanTemplateRow(s rowScanner) (*templateRow, error) {
 	var r templateRow
-	err := s.Scan(&r.ID, &r.Name, &r.Category, &r.DocJSON, &r.WidthMM, &r.HeightMM, &r.CreatedAt, &r.UpdatedAt)
+	err := s.Scan(&r.ID, &r.Name, &r.Category, &r.DocJSON, &r.WidthMM, &r.HeightMM, &r.SortOrder, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +87,7 @@ func (s *Server) templateSummary(row *templateRow) map[string]any {
 		"dpi":          dpi,
 		"objectCount":  len(raw.Objects),
 		"versionCount": s.versionCount(row.ID),
+		"sortOrder":    row.SortOrder,
 		"createdAt":    row.CreatedAt,
 		"updatedAt":    row.UpdatedAt,
 	}
@@ -97,7 +100,7 @@ func (s *Server) templateFull(row *templateRow) map[string]any {
 }
 
 func (s *Server) getTemplateRow(id int64) (*templateRow, error) {
-	row, err := scanTemplateRow(s.db.QueryRow("SELECT id, name, category, doc_json, width_mm, height_mm, created_at, updated_at FROM templates WHERE id = ?", id))
+	row, err := scanTemplateRow(s.db.QueryRow("SELECT id, name, category, doc_json, width_mm, height_mm, sort_order, created_at, updated_at FROM templates WHERE id = ?", id))
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, httpErr(http.StatusNotFound, "模板不存在")
@@ -114,6 +117,136 @@ func (s *Server) insertTemplateVersion(templateID int64, doc Doc) error {
 	}
 	_, err = s.db.Exec("INSERT INTO template_versions (template_id, doc_json, saved_at) VALUES (?, ?, ?)", templateID, string(docJSON), nowISO())
 	return err
+}
+
+// insertTemplate 新建模板记录：新模板排在最前面，方便新建后立即找到；之后可自由拖动排序。
+func (s *Server) insertTemplate(name, category string, doc Doc, now string) (int64, error) {
+	var first int64
+	if err := s.db.QueryRow("SELECT COALESCE(MIN(sort_order), 0) - 1 FROM templates").Scan(&first); err != nil {
+		first = 0
+	}
+	res, err := s.db.Exec(`INSERT INTO templates (name, category, doc_json, width_mm, height_mm, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		name, category, jsonString(doc), toFloat(doc.Page["widthMm"]), toFloat(doc.Page["heightMm"]), first, now, now)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// reorderTemplates 按给定 ID 顺序更新自定义排序。
+// 支持只提交当前筛选/搜索下的部分模板：这些模板按新顺序占据原来的排序槽位，其余模板位置不变。
+func (s *Server) reorderTemplates(rawIDs any) (map[string]any, error) {
+	var rawList []any
+	switch v := rawIDs.(type) {
+	case []any:
+		rawList = v
+	case []int64:
+		for _, id := range v {
+			rawList = append(rawList, id)
+		}
+	case []int:
+		for _, id := range v {
+			rawList = append(rawList, id)
+		}
+	default:
+		return nil, httpErr(http.StatusBadRequest, "请提供按新顺序排列的模板 ID 数组 ids")
+	}
+	if len(rawList) == 0 {
+		return nil, httpErr(http.StatusBadRequest, "请提供按新顺序排列的模板 ID 数组 ids")
+	}
+	if len(rawList) > 2000 {
+		return nil, httpErr(http.StatusBadRequest, "排序列表过长")
+	}
+	seen := map[int64]bool{}
+	orderIds := make([]int64, 0, len(rawList))
+	for _, raw := range rawList {
+		f, ok := numericValue(raw)
+		if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) || f <= 0 || f > float64(math.MaxInt64) {
+			return nil, httpErr(http.StatusBadRequest, "模板 ID 无效："+strOf(raw))
+		}
+		id := int64(f)
+		if seen[id] {
+			return nil, httpErr(http.StatusBadRequest, fmt.Sprintf("排序列表包含重复的模板 ID：%d", id))
+		}
+		seen[id] = true
+		orderIds = append(orderIds, id)
+	}
+	rows, err := s.db.Query("SELECT id FROM templates ORDER BY sort_order ASC, id ASC")
+	if err != nil {
+		return nil, err
+	}
+	var all []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			continue
+		}
+		all = append(all, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	allSet := make(map[int64]bool, len(all))
+	for _, id := range all {
+		allSet[id] = true
+	}
+	for _, id := range orderIds {
+		if !allSet[id] {
+			return nil, httpErr(http.StatusNotFound, fmt.Sprintf("模板不存在：%d", id))
+		}
+	}
+	var slots []int
+	for i, id := range all {
+		if seen[id] {
+			slots = append(slots, i)
+		}
+	}
+	next := append([]int64(nil), all...)
+	for i, slotIndex := range slots {
+		next[slotIndex] = orderIds[i]
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	stmt, err := tx.Prepare("UPDATE templates SET sort_order = ? WHERE id = ?")
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	for i, id := range next {
+		if _, err := stmt.Exec(i+1, id); err != nil {
+			_ = stmt.Close()
+			_ = tx.Rollback()
+			return nil, err
+		}
+	}
+	if err := stmt.Close(); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	order := make([]int64, len(next))
+	copy(order, next)
+	return map[string]any{"ok": true, "order": order}, nil
+}
+
+func (s *Server) handleTemplateReorder(w http.ResponseWriter, r *http.Request) {
+	body, err := readJSONMap(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := s.reorderTemplates(body["ids"])
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleTemplateCategories(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +269,7 @@ func (s *Server) handleTemplateCategories(w http.ResponseWriter, r *http.Request
 func (s *Server) handleTemplatesList(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	category := strings.TrimSpace(r.URL.Query().Get("category"))
-	sqlStr := "SELECT id, name, category, doc_json, width_mm, height_mm, created_at, updated_at FROM templates"
+	sqlStr := "SELECT id, name, category, doc_json, width_mm, height_mm, sort_order, created_at, updated_at FROM templates"
 	var where []string
 	var args []any
 	if q != "" {
@@ -150,7 +283,7 @@ func (s *Server) handleTemplatesList(w http.ResponseWriter, r *http.Request) {
 	if len(where) > 0 {
 		sqlStr += " WHERE " + strings.Join(where, " AND ")
 	}
-	sqlStr += " ORDER BY updated_at DESC, id DESC"
+	sqlStr += " ORDER BY sort_order ASC, id ASC"
 	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
 		writeError(w, err)
@@ -205,15 +338,12 @@ func (s *Server) handleTemplateCreate(w http.ResponseWriter, r *http.Request) {
 		})
 		doc = Doc{Page: page, Objects: []map[string]any{}}
 	}
-	docJSON, _ := json.Marshal(doc)
 	now := nowISO()
-	res, err := s.db.Exec(`INSERT INTO templates (name, category, doc_json, width_mm, height_mm, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		name, category, string(docJSON), toFloat(doc.Page["widthMm"]), toFloat(doc.Page["heightMm"]), now, now)
+	id, err := s.insertTemplate(name, category, doc, now)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	id, _ := res.LastInsertId()
 	if err := s.insertTemplateVersion(id, doc); err != nil {
 		writeError(w, err)
 		return
@@ -339,13 +469,11 @@ func (s *Server) handleTemplateDuplicate(w http.ResponseWriter, r *http.Request)
 	doc := parseDocJSON(row.DocJSON)
 	now := nowISO()
 	name := truncStr(row.Name+" 副本", 100)
-	res, err := s.db.Exec(`INSERT INTO templates (name, category, doc_json, width_mm, height_mm, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		name, row.Category, jsonString(doc), toFloat(doc.Page["widthMm"]), toFloat(doc.Page["heightMm"]), now, now)
+	newID, err := s.insertTemplate(name, row.Category, doc, now)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	newID, _ := res.LastInsertId()
 	if err := s.insertTemplateVersion(newID, doc); err != nil {
 		writeError(w, err)
 		return

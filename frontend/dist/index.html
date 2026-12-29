@@ -10,8 +10,8 @@
   <script defer src="/shared/templateJson.js?v=6"></script>
   <script defer src="/js/common.js?v=6"></script>
   <script defer src="/js/cselect.js?v=5"></script>
-  <script defer src="/js/printdialog.js?v=6"></script>
-  <script defer src="/js/pages/templates.js?v=6"></script>
+  <script defer src="/js/printdialog.js?v=7"></script>
+  <script defer src="/js/pages/templates.js?v=7"></script>
   <script defer src="/js/windowchrome.js?v=1"></script>
   <script type="module" src="/wails/runtime.js"></script>
   <script defer src="/vendor/alpine.min.js"></script>
@@ -65,6 +65,7 @@
         </div>
       </div>
       <span class="muted small" x-show="!loading" x-text="'共 ' + items.length + ' 个模板'"></span>
+      <span class="muted small" x-show="!loading && items.length > 1">拖动卡片左上角 ⠿ 调整模板顺序</span>
     </div>
 
     <div x-show="loading" class="empty">正在加载…</div>
@@ -83,7 +84,12 @@
 
     <div class="tpl-grid" x-show="!loading && items.length">
       <template x-for="t in items" :key="t.id">
-        <div class="tpl-card">
+        <div class="tpl-card"
+             :class="{ dragging: dragId === t.id, 'drag-before': dragOverId === t.id && !dragOverAfter, 'drag-after': dragOverId === t.id && dragOverAfter }"
+             @dragover.prevent="onCardDragOver(t, $event)"
+             @dragleave="onCardDragLeave(t, $event)"
+             @drop.prevent="onCardDrop(t, $event)">
+          <span class="tpl-drag-handle" draggable="true" @dragstart="onDragStart(t, $event)" @dragend="onDragEnd()" @click.stop title="按住拖动调整模板顺序">⠿</span>
           <div class="tpl-thumb" @click="edit(t)" style="cursor:pointer" title="点击编辑">
             <div class="tpl-paper" :style="paperStyle(t)">
               <span style="max-width:88%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px" x-text="t.name"></span>

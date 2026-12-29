@@ -91,7 +91,9 @@ const mcpGuide = `# 标签工坊 MCP 使用指南
 
 ## 导出与打印说明
 - export_template_json 导出格式为 tsc-label-template v1（导出文件名 tsc-标签名称.json），包含内嵌图片；可用 import_template_json 导入（严格校验）。
-- render_label_image 支持 templateId、dataSourceId、recordRange（1 起始，如 "1" 或 "1-3,5"）、sequenceStart、scale（1–4，默认 2）；只允许生成单张标签。
-- print_label 参数：templateId、dataSourceId?、recordRange?、copies?、sequenceStart?；提交后进入 Windows 打印队列，状态：queued → sent → done / failed。
+- render_label_image 支持 templateId、dataSourceId、recordRange（1 起始，如 "1" 或 "1-3,5"）、sequenceStart、scale（1–4，默认 2）、rotation（整张标签顺时针旋转 0/90/180/270）；只允许生成单张标签。
+- print_label 参数：templateId、dataSourceId?、recordRange?、copies?、sequenceStart?、rotation?（整张标签旋转 0/90/180/270，默认 0）；提交后进入 Windows 打印队列，状态：queued → sent → done / failed。
+- 整张旋转 90°/270° 会交换标签宽高；打印、PDF、PNG 导出效果一致。
+- 模板顺序可通过 list_templates 查看、reorder_templates 调整（自定义排序保存在服务端，模板库拖拽排序使用同一顺序）。
 - 模板更新会保留历史快照；重要修改前可用 list_template_versions / restore_template_version。
 `
